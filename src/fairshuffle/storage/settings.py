@@ -21,6 +21,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from fairshuffle.storage.logging_setup import mask_secret
 from fairshuffle.storage.paths import settings_file
 
 MAX_FILE_BYTES = 100_000  # a few bytes in practice; anything bigger isn't ours
@@ -60,6 +61,8 @@ def load() -> Settings:
     client_id = data.get("client_id")
     if not (isinstance(client_id, str) and valid_client_id(client_id)):
         client_id = None
+    else:
+        mask_secret(client_id)  # masked wherever it is read, before any log line could hold it
     return Settings(keep_date_added=keep if isinstance(keep, bool) else False, client_id=client_id)
 
 

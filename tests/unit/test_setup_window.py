@@ -137,6 +137,15 @@ def test_a_damaged_client_id_in_the_file_is_ignored() -> None:
     assert settings.load().client_id is None
 
 
+def test_a_loaded_client_id_is_masked_for_the_log() -> None:
+    other = "fedcba9876543210fedcba9876543210"  # fake
+    settings.save(settings.Settings(client_id=other))
+
+    settings.load()
+
+    assert other in logging_setup._masked_values
+
+
 def test_the_client_id_stays_out_of_repr() -> None:
     assert CLIENT_ID not in repr(settings.Settings(client_id=CLIENT_ID))
 
