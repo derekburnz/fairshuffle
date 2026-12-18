@@ -70,6 +70,7 @@ exe = EXE(  # noqa: F821
     exclude_binaries=True,
     name=NAME,
     console=False,  # a tray app: no console window
+    icon=str(ROOT / "assets" / "icons" / "fairshuffle.ico"),  # scripts/make_icons.py (#43)
     upx=False,
     version=version_info,
 )
