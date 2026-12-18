@@ -63,7 +63,7 @@ Before every shuffle FairShuffle saves the current order to `%APPDATA%\FairShuff
 
 ### Play it
 
-Open the playlist in Spotify, **turn Spotify's shuffle off** and start from **track 1**. If the songs still show in the old order, set the playlist's sort to **Custom order**. The new order is saved in the playlist itself, so it plays the same on your phone, your PC and any speaker.
+Open the playlist in Spotify (the picker's **Open in Spotify** button does it for you once a shuffle is done), **turn Spotify's shuffle off** and start from **track 1**. If the songs still show in the old order, set the playlist's sort to **Custom order**. The new order is saved in the playlist itself, so it plays the same on your phone, your PC and any speaker.
 
 ### Undo
 
