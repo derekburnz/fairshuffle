@@ -4,19 +4,21 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject, QRectF, Qt
-from PySide6.QtGui import QAction, QColor, QCursor, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QObject, QTimer
+from PySide6.QtGui import QAction, QCursor, QGuiApplication
 from PySide6.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
 
 from fairshuffle.shuffle.runner import Result
 from fairshuffle.ui.about import build_about_box
 from fairshuffle.ui.account import AccountController, AccountState, AccountStatus
+from fairshuffle.ui.icons import taskbar_is_light, tray_icon
 from fairshuffle.ui.picker import UNTITLED, PlaylistPicker, quoted
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import Action, Finished, ShuffleController
 from fairshuffle.ui.true_shuffle import ToggleState, ToggleStatus, TrueShuffleController
 
 TOOLTIP = "FairShuffle"
+THEME_CHECK_MS = 2000  # how often the icon checks the taskbar colour (#44)
 # The completion notice. Spotify's own shuffle, or a sort other than Custom order, would hide the
 # new order, so the tip says how to play it as written.
 PLAY_TIP = (
@@ -64,26 +66,6 @@ def _menu_text(text: str) -> str:
     return text.replace("&", "&&")
 
 
-def placeholder_icon() -> QIcon:
-    """Draw the placeholder icon: three white bars of uneven length on a blue tile.
-
-    It is drawn in code so there is no image file to package yet. Issue #43 replaces it with
-    the real icon in light and dark variants.
-    """
-    pixmap = QPixmap(64, 64)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor("#0067c0"))  # the default Windows 11 accent blue
-    painter.drawRoundedRect(QRectF(2, 2, 60, 60), 14, 14)
-    painter.setBrush(QColor("white"))
-    for top, width in ((14, 36), (28, 22), (42, 30)):
-        painter.drawRoundedRect(QRectF(14, top, width, 8), 4, 4)
-    painter.end()
-    return QIcon(pixmap)
-
-
 class TrayIcon(QSystemTrayIcon):
     """The icon in the hidden icons flyout behind the ^ arrow on the Windows 11 taskbar.
 
@@ -101,8 +83,22 @@ class TrayIcon(QSystemTrayIcon):
         shuffles: ShuffleController | None = None,
         true_shuffle: TrueShuffleController | None = None,
         parent: QObject | None = None,
+        taskbar_light: Callable[[], bool] = taskbar_is_light,
     ) -> None:
-        super().__init__(placeholder_icon(), parent)
+        super().__init__(parent)
+        # The glyph follows the taskbar: white on a dark one, near-black on a light one (#44).
+        # Windows sends no signal Qt hears for the taskbar alone, so a cheap registry read every
+        # two seconds catches a change, and Qt's colour scheme signal catches most at once.
+        self._taskbar_light = taskbar_light
+        self.light_taskbar: bool | None = None
+        self.match_taskbar()
+        self._theme_timer = QTimer(self)
+        self._theme_timer.setInterval(THEME_CHECK_MS)
+        self._theme_timer.timeout.connect(self.match_taskbar)
+        self._theme_timer.start()
+        hints = QGuiApplication.styleHints()
+        if hints is not None:
+            hints.colorSchemeChanged.connect(self.match_taskbar)
         self._quit_app = quit_app
         self._account = account
         self._playlists = playlists
@@ -263,6 +259,13 @@ class TrayIcon(QSystemTrayIcon):
     def _on_true_shuffle_action(self, checked: bool) -> None:
         if self._true_shuffle is not None:  # pragma: no branch  # only in the menu with one
             self._true_shuffle.toggle(checked)
+
+    def match_taskbar(self) -> None:
+        """Swap to the glyph that shows up on the taskbar's current colour, if it changed."""
+        light = self._taskbar_light()
+        if light != self.light_taskbar:
+            self.light_taskbar = light
+            self.setIcon(tray_icon(light))
 
     def _on_account_action(self) -> None:
         account = self._account

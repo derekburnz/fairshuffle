@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 from fairshuffle import __version__
 from fairshuffle.storage.logging_setup import setup_logging
 from fairshuffle.ui.account import AccountController
+from fairshuffle.ui.icons import app_icon
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import ShuffleController
 from fairshuffle.ui.tray import TrayIcon
@@ -204,6 +205,7 @@ def create_application() -> QApplication:
     app = existing if isinstance(existing, QApplication) else QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
+    app.setWindowIcon(app_icon())  # every window and the About box (#43)
     # A tray app has no main window, so closing the About box must not end the app.
     app.setQuitOnLastWindowClosed(False)
     return app
