@@ -81,6 +81,10 @@ True Shuffle needs Spotify Premium, because Spotify only lets apps control playb
 
 The order is sent to Spotify as a list of songs to play, so nothing is added to your library and the playlist itself is not changed. Local files can't be played this way, so they are left out, and the notice says how many. A very long playlist plays the song that is on plus a fair random pick of the rest; tick True Shuffle again for a fresh pick. If you pick something else in Spotify, the tick box clears itself within a minute.
 
+### Settings
+
+Pick **Settings…** in the tray menu. **Start FairShuffle when I sign in to Windows** puts FairShuffle in the tray each time you sign in (off by default; only the built FairShuffle.exe can do this, and Windows' own Settings > Apps > Startup page shows the same switch). **Keep date added when shuffling** is the same choice as the box in the picker. Changes apply as soon as you tick a box.
+
 ### If something goes wrong
 
 - **"Spotify app not set up yet"**: the Client ID is missing; check step 2 above.

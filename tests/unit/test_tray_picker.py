@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+from fakes.fake_registry import FakeRegistry
 from fakes.ui_fakes import FakeAccount, HeldJobs, playlist
 from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from fairshuffle.shuffle.runner import Mode, Outcome, Result
+from fairshuffle.storage.startup import StartWithWindows
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import Action, Finished, ShuffleController
 from fairshuffle.ui.tray import NOT_FINISHED, PLAY_TIP, UNDONE, TrayIcon
@@ -203,3 +206,27 @@ def test_a_long_name_is_cut_in_the_notice(tray: TrayIcon, toasts: list[tuple[str
     tray.show_finished(long)
 
     assert toasts[0][0] == "Shuffled \u201c" + "y" * 59 + "\u2026\u201d"
+
+
+def test_settings_sits_above_about_and_opens_one_window(account: FakeAccount) -> None:
+    shuffles = ShuffleController(account, runner=HeldJobs())  # type: ignore[arg-type]
+    start = StartWithWindows(Path("C:/FairShuffle/FairShuffle.exe"), FakeRegistry())
+    icon = TrayIcon(quit_app=lambda: None, account=account, shuffles=shuffles, startup=start)  # type: ignore[arg-type]
+    actions = icon.menu.actions()
+
+    assert actions.index(icon.settings_action) == actions.index(icon.about_action) - 1
+    icon.settings_action.trigger()
+    first = icon.settings_window
+    icon.settings_action.trigger()
+
+    assert first is not None and first.isVisible()
+    assert icon.settings_window is first
+    first.hide()
+    icon.hide()
+
+
+def test_a_tray_without_shuffling_has_no_settings(account: FakeAccount) -> None:
+    icon = TrayIcon(quit_app=lambda: None, account=account)  # type: ignore[arg-type]
+
+    assert icon.settings_action not in icon.menu.actions()
+    icon.hide()
