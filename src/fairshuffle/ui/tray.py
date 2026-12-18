@@ -16,6 +16,7 @@ from fairshuffle.ui.icons import taskbar_is_light, tray_icon
 from fairshuffle.ui.picker import UNTITLED, PlaylistPicker, quoted
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.settings_window import SettingsWindow
+from fairshuffle.ui.setup_window import SetupWindow
 from fairshuffle.ui.shuffle import Action, Finished, ShuffleController
 from fairshuffle.ui.true_shuffle import ToggleState, ToggleStatus, TrueShuffleController
 
@@ -49,7 +50,7 @@ _STATUS_LINES = {
     AccountState.SIGNING_IN: "Waiting for you to sign in in your browser\u2026",
     AccountState.SIGNED_IN: "Signed in to Spotify",
     AccountState.SIGN_IN_AGAIN: "Your Spotify sign-in has expired",
-    AccountState.SETUP_NEEDED: "Spotify app not set up yet (see docs/spotify-setup.md)",
+    AccountState.SETUP_NEEDED: "Not connected to a Spotify app yet",
     AccountState.UNAVAILABLE: "Couldn't check your Spotify sign-in",
 }
 _ACTION_LABELS = {
@@ -58,7 +59,7 @@ _ACTION_LABELS = {
     AccountState.SIGNING_IN: "&Cancel sign-in",
     AccountState.SIGNED_IN: "Sign &out",
     AccountState.SIGN_IN_AGAIN: "&Sign in again\u2026",
-    AccountState.SETUP_NEEDED: "&Sign in to Spotify\u2026",
+    AccountState.SETUP_NEEDED: "&Set up FairShuffle\u2026",
     AccountState.UNAVAILABLE: "&Try again",
 }
 
@@ -87,10 +88,14 @@ class TrayIcon(QSystemTrayIcon):
         parent: QObject | None = None,
         taskbar_light: Callable[[], bool] = taskbar_is_light,
         startup: StartWithWindows | None = None,
+        offer_setup: bool = True,
     ) -> None:
         super().__init__(parent)
         self._startup = startup
         self._settings_window: SettingsWindow | None = None
+        self._setup_window: SetupWindow | None = None
+        # The setup window opens by itself the first time FairShuffle finds no Client ID (#50).
+        self._offer_setup = offer_setup
         # The glyph follows the taskbar: white on a dark one, near-black on a light one (#44).
         # Windows sends no signal Qt hears for the taskbar alone, so a cheap registry read every
         # two seconds catches a change, and Qt's colour scheme signal catches most at once.
@@ -191,7 +196,8 @@ class TrayIcon(QSystemTrayIcon):
             return  # the item is only in the menu with a ShuffleController
         if self._settings_window is None:
             startup = self._startup if self._startup is not None else StartWithWindows()
-            self._settings_window = SettingsWindow(self._shuffles, startup)
+            change_app = self.show_setup if self._account is not None else None
+            self._settings_window = SettingsWindow(self._shuffles, startup, change_app)
         self._settings_window.open()
 
     @property
@@ -248,8 +254,27 @@ class TrayIcon(QSystemTrayIcon):
         self.account_action.setVisible(label is not None)
         self.account_action.setText(label or "")
         self.setToolTip(f"{TOOLTIP}\n{line}")
-        if status.message:
+        if status.state is AccountState.SETUP_NEEDED and self._offer_setup:
+            self._offer_setup = False  # once per start; the menu item opens it after that
+            self.show_setup()
+        elif status.message:
             self.showMessage(TOOLTIP, status.message, QSystemTrayIcon.MessageIcon.Information, 5000)
+
+    @property
+    def setup_window(self) -> SetupWindow | None:
+        """The setup window once it has been opened, otherwise None."""
+        return self._setup_window
+
+    def show_setup(self) -> None:
+        """Open the window that connects FairShuffle to the user's Spotify app (#50)."""
+        if self._setup_window is None:
+            self._setup_window = SetupWindow()
+            self._setup_window.saved.connect(self._on_setup_saved)
+        self._setup_window.open()
+
+    def _on_setup_saved(self) -> None:
+        if self._account is not None:  # pragma: no branch  # setup only shows with an account
+            self._account.sign_in()  # a new app means a new sign-in, even if signed in before
 
     def show_true_shuffle_status(self, status: ToggleStatus) -> None:
         """Keep the tick box in step with the toggle, and pass on any message once."""
@@ -302,6 +327,8 @@ class TrayIcon(QSystemTrayIcon):
             account.sign_out()
         elif state is AccountState.UNAVAILABLE:
             account.start()
+        elif state is AccountState.SETUP_NEEDED:
+            self.show_setup()
         else:
             account.sign_in()
 

@@ -11,6 +11,7 @@ from fairshuffle import config
 from fairshuffle.auth.loopback import RedirectTarget
 from fairshuffle.config import ConfigError, dev_env_file, load_settings
 from fairshuffle.storage import logging_setup
+from fairshuffle.storage import settings as saved
 
 FILE_CLIENT_ID = "fake-client-id-from-file"
 
@@ -73,7 +74,7 @@ def test_quotes_comments_and_spaces_in_the_env_file_are_handled(tmp_path: Path) 
 
 @pytest.mark.usefixtures("no_env_vars")
 def test_a_missing_env_file_counts_as_nothing_set(tmp_path: Path) -> None:
-    with pytest.raises(ConfigError, match="SPOTIFY_CLIENT_ID is not set"):
+    with pytest.raises(ConfigError, match="Set up FairShuffle"):
         load_settings(tmp_path / "missing.env")
 
 
@@ -91,7 +92,7 @@ def test_the_default_env_file_is_the_one_dev_env_file_names(
 def test_no_env_file_at_all_counts_as_nothing_set(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(config, "dev_env_file", lambda: None)
 
-    with pytest.raises(ConfigError, match="SPOTIFY_CLIENT_ID is not set"):
+    with pytest.raises(ConfigError, match="Set up FairShuffle"):
         load_settings()
 
 
@@ -101,7 +102,7 @@ def test_an_empty_or_placeholder_client_id_is_refused(
 ) -> None:
     monkeypatch.setenv(config.CLIENT_ID_VARIABLE, value)
 
-    with pytest.raises(ConfigError, match=r"docs/spotify-setup\.md"):
+    with pytest.raises(ConfigError, match="Set up FairShuffle"):
         load_settings()
 
 
@@ -173,12 +174,52 @@ def test_the_built_app_takes_the_client_id_from_that_file(
     assert load_settings(dev_env_file()).client_id == "fake-client-id-from-exe-folder"
 
 
-def test_the_built_app_says_where_its_env_goes(
+def test_the_built_app_points_at_the_setup_window(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.delenv("SPOTIFY_CLIENT_ID")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(tmp_path / "FairShuffle.exe"))
 
-    with pytest.raises(ConfigError, match=r"a \.env file next to FairShuffle\.exe"):
+    with pytest.raises(ConfigError, match="Set up FairShuffle"):
         load_settings(dev_env_file())
+
+
+SAVED_CLIENT_ID = "0123456789abcdef0123456789abcdef"  # fake, in Spotify's 32-hex format
+
+
+@pytest.mark.usefixtures("no_env_vars")
+def test_the_client_id_from_the_setup_window_is_used_when_nothing_else_is_set(
+    tmp_path: Path,
+) -> None:
+    saved.save(saved.Settings(client_id=SAVED_CLIENT_ID))
+
+    settings = load_settings(tmp_path / "missing.env")
+
+    assert settings.client_id == SAVED_CLIENT_ID
+    assert settings.redirect_uri == config.DEFAULT_REDIRECT_URI
+    assert SAVED_CLIENT_ID in logging_setup._masked_values
+
+
+@pytest.mark.usefixtures("no_env_vars")
+def test_an_env_file_wins_over_the_saved_client_id(tmp_path: Path) -> None:
+    saved.save(saved.Settings(client_id=SAVED_CLIENT_ID))
+    env = write_env(tmp_path, f"SPOTIFY_CLIENT_ID={FILE_CLIENT_ID}\n")
+
+    assert load_settings(env).client_id == FILE_CLIENT_ID
+
+
+@pytest.mark.usefixtures("no_env_vars")
+def test_the_placeholder_falls_back_to_the_saved_client_id(tmp_path: Path) -> None:
+    saved.save(saved.Settings(client_id=SAVED_CLIENT_ID))
+    env = write_env(tmp_path, f"SPOTIFY_CLIENT_ID={config.PLACEHOLDER_CLIENT_ID}\n")
+
+    assert load_settings(env).client_id == SAVED_CLIENT_ID
+
+
+def test_the_redirect_uri_for_the_setup_window_follows_the_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert config.redirect_uri() == "http://127.0.0.1:8888/callback"
+    monkeypatch.setenv(config.REDIRECT_URI_VARIABLE, "http://127.0.0.1:9000/cb")
+    assert config.redirect_uri() == "http://127.0.0.1:9000/cb"

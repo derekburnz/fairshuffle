@@ -37,6 +37,8 @@ Milestone M6 (v0.6.0) adds **True Shuffle**, a tick box in the tray menu. It tur
 
 Milestone M7 (v0.7.0) hardens it. When Spotify asks FairShuffle to slow down for a while, or the app's request quota is used up, it says how long to wait and sends nothing until then; a refused request names the likely cause. A playlist edited somewhere else mid-shuffle, a dropped connection or a PC going to sleep stops the run with every song still there and offers Undo. Playlists of 10,000 songs are tested, and a full log and leak review passed.
 
+Milestone M8 (v0.9.0) polishes it. FairShuffle has its own icon, a die that turns white or near-black to match the taskbar, and its windows follow Windows' light and dark mode. The picker shows a progress bar with the time left, and an **Open in Spotify** button once a shuffle is done. A new **Settings** window holds "Keep date added" and **Start FairShuffle when I sign in to Windows** (off by default). Every control has a name Narrator reads, and results are announced ([screenshots](docs/screenshots/)).
+
 The [roadmap](docs/planning/ROADMAP.md) lists every milestone and issue.
 
 ## Using FairShuffle
