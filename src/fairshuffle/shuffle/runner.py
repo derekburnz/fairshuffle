@@ -13,13 +13,15 @@ A shuffle goes:
 3. Save the backup and check it reads back (D13). No backup, no shuffle.
 4. Send the writes, pacing them and reporting progress. Retry-After waits happen inside
    SpotifyClient. In keep-order mode each move carries the latest snapshot_id, cancel is honoured
-   between moves (every song is still there, just partly shuffled), and every CHECK_EVERY moves
+   between moves (every song is still there, just partly shuffled), and every so many moves
    the playlist is read and compared with the order our moves should have made, to catch
-   another editor (P4-6). The snapshot_id isn't used for that: on the real API the one GET
-   /playlists/{id} returns never matched the one the last reorder returned (live test, #31).
-   An edit made after the last check is caught by the read-back in step 5. Fast mode is a
-   handful of calls and can't
-   stop halfway without leaving the playlist short, so cancel only works before its first write.
+   another editor (P4-6). The gap is CHECK_EVERY moves, or a tenth of the playlist when that is
+   more (#108): each check reads the whole playlist, so a fixed gap would make the reads grow
+   with the square of its size; this way a run makes at most about ten checks. The snapshot_id
+   isn't used for that: on the real API the one GET /playlists/{id} returns never matched the
+   one the last reorder returned (live test, #31). An edit made after the last check is caught
+   by the read-back in step 5. Fast mode is a handful of calls and can't stop halfway without
+   leaving the playlist short, so cancel only works before its first write.
 5. Read the playlist back and verify it holds the same songs in the planned order.
 
 Any failure once a write may have reached Spotify (including SpotifyUnavailable with
@@ -72,7 +74,8 @@ from fairshuffle.storage.backups import BackupError
 
 READ_TRIES = 3  # attempts at a steady read before giving up
 SETTLE_SECONDS = 1.0  # wait between them, for Spotify's reads to catch up with a write
-CHECK_EVERY = 50  # keep-order mode reads the playlist back after this many moves
+CHECK_EVERY = 50  # keep-order mode reads the playlist back after at least this many moves
+CHECKS_PER_RUN = 10  # and at most about this many times in one run (#108)
 PACE_SECONDS = 0.05  # at most 20 writes a second; Spotify publishes no limit, so stay gentle
 _SNAPSHOT = re.compile(r"[\x21-\x7e]{1,256}")  # as spotify/playlists.py
 
@@ -299,6 +302,12 @@ def _write(
     return Outcome(Result.DONE, changed=True, verdict=verdict)
 
 
+def check_gap(playlist_size: int, check_every: int = CHECK_EVERY) -> int:
+    """How many keep-order moves go between two read-back checks: check_every, or a tenth of the
+    playlist when that is more, so the reads stay roughly linear in the playlist's size."""
+    return max(check_every, -(-playlist_size // CHECKS_PER_RUN))
+
+
 def _move(
     client: SpotifyClient,
     playlist_id: str,
@@ -312,7 +321,7 @@ def _move(
     """Send one reorder and return the new snapshot_id. now is the order before this move."""
     if options.cancel is not None and options.cancel.is_set():
         raise _Stop(Outcome(Result.CANCELLED, changed=landed > 0, message=_cancelled(landed)))
-    if landed and landed % options.check_every == 0:
+    if landed and landed % check_gap(len(now), options.check_every) == 0:
         _paced(options)  # the check's reads count against the rate limit too
         found = [item.uri for item in read_playlist_items(client, playlist_id)]
         if found != list(now):

@@ -786,3 +786,46 @@ def test_fast_undo_says_what_it_could_not_put_back(
     assert outcome.result is Result.DONE
     assert playlist.uris == songs(5)
     assert outcome.message == "1 local file or song Spotify no longer has couldn't be put back."
+
+
+# Large playlists (#41, #108)
+
+
+def item_reads(fake: FakeSpotify) -> int:
+    return sum(1 for call in fake.calls if call.method == "GET" and call.path.endswith("/items"))
+
+
+@pytest.mark.parametrize(("size", "gap"), [(10, 50), (500, 50), (1_000, 100), (10_000, 1_000)])
+def test_the_check_gap_grows_with_the_playlist(size: int, gap: int) -> None:
+    assert runner.check_gap(size) == gap
+
+
+def test_a_keep_order_shuffle_of_1000_songs_reads_in_linear_time(
+    fake: FakeSpotify, client: SpotifyClient, cache: PlaylistItemsCache
+) -> None:
+    playlist = fake.add_playlist("fakelist", songs(1_000))
+
+    outcome = shuffle_playlist(client, cache, "fakelist", Mode.KEEP_ORDER, quick())
+
+    assert outcome.result is Result.DONE
+    assert sorted(uri or "" for uri in playlist.uris) == songs(1_000)
+    pages = 1_000 // 50
+    # The read before, at most ten checks and the read-back: 12 full reads. A fixed gap of 50
+    # would make 20 checks, 22 full reads.
+    assert item_reads(fake) <= pages * 12
+    moves = [call for call in fake.writes() if call.body and "range_start" in call.body]
+    assert len(moves) <= 999
+
+
+def test_a_fast_shuffle_of_10000_songs_writes_in_100s(
+    fake: FakeSpotify, client: SpotifyClient, cache: PlaylistItemsCache
+) -> None:
+    playlist = fake.add_playlist("fakelist", songs(10_000))
+
+    outcome = shuffle_playlist(client, cache, "fakelist", Mode.FAST, quick())
+
+    assert outcome.result is Result.DONE
+    assert sorted(uri or "" for uri in playlist.uris) == songs(10_000)
+    assert playlist.uris != songs(10_000)
+    assert len(fake.writes()) == 100  # one replace of 100, then 99 appends
+    assert item_reads(fake) == 2 * (10_000 // 50)  # the read before and the read-back
