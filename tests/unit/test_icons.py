@@ -71,7 +71,7 @@ def test_the_ico_holds_every_size(qapp: QApplication) -> None:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="reads the Windows registry")
-def test_the_taskbar_check_reads_a_yes_or_no(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_taskbar_check_reads_a_yes_or_no() -> None:
     assert icons.taskbar_is_light() in (True, False)
 
 
