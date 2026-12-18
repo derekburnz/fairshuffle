@@ -39,7 +39,7 @@ Readable in under 30 seconds. At most 4 options. Only expand into detail when De
 ## Rule 2: Never leak secrets
 
 - Spotify sign-in uses Authorization Code with PKCE, so there is no client secret. Never create, request or store a Spotify client secret.
-- The Spotify Client ID lives only in the local `.env` file, which is gitignored. Commit `.env.example` with placeholder values only.
+- The Spotify Client ID is not a secret in PKCE, but it is still the user's own and never goes in the repo. A user's copy lives in their `%APPDATA%\FairShuffle\settings.json`, saved by the Set up FairShuffle window (D17). A developer's copy lives in the local `.env` file, which is gitignored. Commit `.env.example` with placeholder values only. Never write a real Client ID into code, tests, fixtures, docs, logs or chat.
 - Access and refresh tokens are stored only in Windows Credential Manager (through the chosen stack's keyring library). Never in files inside the repo, never in logs, never printed in chat or in test output.
 - `.env` is blocked from your file tools by `.claude/settings.json`. Do not try to read it another way. If you need to know whether a value is set, ask Derek. Never ask him to paste a secret or token into the chat.
 - Tests use obviously fake values such as `fake-client-id-for-tests`. Never call the real Spotify API from automated tests. Recorded HTTP fixtures must have tokens redacted.
