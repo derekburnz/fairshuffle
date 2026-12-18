@@ -9,7 +9,7 @@ from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 from pytestqt.qtbot import QtBot
 
-from fairshuffle.ui.tray import TOOLTIP, TrayIcon, placeholder_icon
+from fairshuffle.ui.tray import TOOLTIP, TrayIcon
 
 
 class QuitRecorder:
@@ -35,11 +35,21 @@ def tray(qapp: QApplication, quit_app: QuitRecorder) -> Iterator[TrayIcon]:
             widget.close()
 
 
-def test_placeholder_icon_is_drawn(qapp: QApplication) -> None:
-    icon = placeholder_icon()
+def test_the_icon_follows_the_taskbar_colour(qapp: QApplication, quit_app: QuitRecorder) -> None:
+    light = [False]
+    icon = TrayIcon(quit_app=quit_app, taskbar_light=lambda: light[0])
+    dark_key = icon.icon().cacheKey()
+    assert icon.light_taskbar is False
 
-    assert not icon.isNull()
-    assert not icon.pixmap(16, 16).isNull()
+    light[0] = True
+    icon.match_taskbar()
+    light_key = icon.icon().cacheKey()
+    icon.match_taskbar()  # no change: the icon is not redrawn
+
+    assert icon.light_taskbar is True
+    assert light_key != dark_key
+    assert icon.icon().cacheKey() == light_key
+    icon.hide()
 
 
 def test_tooltip_reads_fairshuffle(tray: TrayIcon) -> None:
