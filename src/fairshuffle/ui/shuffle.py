@@ -78,6 +78,7 @@ class ShuffleController(QObject):
 
     running_changed = Signal(object)  # a Progress while a run is under way, None once it ends
     finished = Signal(object)  # a Finished
+    keep_date_added_changed = Signal(bool)  # the picker's box and the settings window agree
 
     def __init__(
         self,
@@ -107,6 +108,7 @@ class ShuffleController(QObject):
         if keep != self._settings.keep_date_added:
             self._settings = settings.Settings(keep_date_added=keep)
             settings.save(self._settings)
+            self.keep_date_added_changed.emit(keep)
 
     @property
     def mode(self) -> Mode:
