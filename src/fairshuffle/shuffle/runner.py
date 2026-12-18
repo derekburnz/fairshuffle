@@ -183,7 +183,9 @@ def _shuffle(
         backups.save(playlist_id, snapshot, items)
     except BackupError as error:
         return Outcome(Result.FAILED, message=str(error))
-    return _write(client, cache, playlist_id, mode, snapshot, items, target, order, options)
+    return _write(
+        client, cache, playlist_id, mode, snapshot, items, target, order, options, "Shuffle"
+    )
 
 
 def _undo(
@@ -212,10 +214,12 @@ def _undo(
     else:
         _check_undo_losses(current, target, options)
     _cancelled_before_writing(options)
-    outcome = _write(client, cache, playlist_id, mode, snapshot, current, target, order, options)
+    outcome = _write(
+        client, cache, playlist_id, mode, snapshot, current, target, order, options, "Undo"
+    )
     left_out = fast_mode_losses(target) if mode is Mode.FAST else 0
     if outcome.result is Result.DONE and left_out:
-        note = f"{left_out} local files or songs Spotify no longer has couldn't be put back."
+        note = f"{_local_or_gone(left_out)} couldn't be put back."
         return replace(outcome, message=f"{outcome.message} {note}".strip())
     return outcome
 
@@ -230,8 +234,10 @@ def _write(
     target: Sequence[PlaylistItem],
     order: Sequence[int],
     options: Options,
+    action: str,
 ) -> Outcome:
-    """Send the plan, then verify. order is used in keep-order mode, target in fast mode."""
+    """Send the plan, then verify. order is used in keep-order mode, target in fast mode.
+    action ("Shuffle" or "Undo") names the run in the log."""
     path = f"/playlists/{playlist_id}/items"
     # Both plans are built before anything is sent, so a bug in one changes nothing.
     plan: Sequence[Replace | Append | Move]
@@ -289,7 +295,7 @@ def _write(
             message="The playlist doesn't look as planned. Undo puts back the order from before.",
             verdict=verdict,
         )
-    log.info("Shuffle done and verified (%d writes)", landed)
+    log.info("%s done and verified (%d writes)", action, landed)
     return Outcome(Result.DONE, changed=True, verdict=verdict)
 
 
@@ -376,8 +382,8 @@ def _check_losses(items: Sequence[PlaylistItem], mode: Mode, options: Options) -
         raise _Stop(
             Outcome(
                 Result.NEEDS_CONFIRM,
-                message=f"Fast mode would remove {losses} local files or songs Spotify no longer "
-                "has. Keep-order mode keeps them.",
+                message=f"Fast mode would remove {_local_or_gone(losses)}. "
+                f"Keep-order mode keeps {'it' if losses == 1 else 'them'}.",
                 losses=losses,
             )
         )
@@ -404,11 +410,24 @@ def _check_undo_losses(
         raise _Stop(
             Outcome(
                 Result.NEEDS_CONFIRM,
-                message=f"Undo in fast mode would remove {losses} songs that are in the playlist "
-                "now: songs added since the shuffle, local files or songs Spotify no longer has.",
+                message=f"Undo in fast mode would remove {_songs(losses)} that "
+                f"{'is' if losses == 1 else 'are'} in the playlist now: songs added since the "
+                "shuffle, local files or songs Spotify no longer has. Keep-order mode keeps local "
+                "files and missing songs when nothing was added or removed since.",
                 losses=losses,
             )
         )
+
+
+def _songs(count: int) -> str:
+    return f"{count:,} song" + ("" if count == 1 else "s")
+
+
+def _local_or_gone(count: int) -> str:
+    """ "1 local file or song Spotify no longer has", "3 local files or songs ..." """
+    if count == 1:
+        return "1 local file or song Spotify no longer has"
+    return f"{count:,} local files or songs Spotify no longer has"
 
 
 def _cancelled_before_writing(options: Options) -> None:
