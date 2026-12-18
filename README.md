@@ -33,6 +33,8 @@ Milestone M5 (v0.5.0) makes it usable from the tray: Shuffle, Undo and Cancel in
 
 Milestone M6 (v0.6.0) adds **True Shuffle**, a tick box in the tray menu. It turns Spotify's shuffle off and plays the playlist you have on in a Fisher-Yates order, keeping the song that is playing at the same point, without changing the playlist or adding anything to your library. It was checked against the real Spotify app on a test playlist: all 17 checks passed, with song lists of up to 1,000 songs.
 
+Milestone M7 (v0.7.0) hardens it. When Spotify asks FairShuffle to slow down for a while, or the app's request quota is used up, it says how long to wait and sends nothing until then; a refused request names the likely cause. A playlist edited somewhere else mid-shuffle, a dropped connection or a PC going to sleep stops the run with every song still there and offers Undo. Playlists of 10,000 songs are tested, and a full log and leak review passed.
+
 The [roadmap](docs/planning/ROADMAP.md) lists every milestone and issue.
 
 ## Using FairShuffle
