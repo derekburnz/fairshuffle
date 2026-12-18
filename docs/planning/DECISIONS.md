@@ -23,7 +23,7 @@ Claude fills this in after each answer.
 | D11 | Tray UI shape | B. Tray menu plus a small picker window (search, item counts, Refresh, Shuffle and a progress bar); mockup in `docs/screenshots/d11-picker-window.png` | 2026-10-21 | Search and the keyboard handle any library size, there is room for progress and Undo, and it still feels like a tray utility. |
 | D12 | Shuffle strategy | Fast replace by default, reorder as a setting (option D with the default reversed, in Derek's words): a shuffle rewrites the playlist in chunks of 100 (about 5 calls for 500 songs), and a setting switches to reorder in place, which keeps "date added", "added by" and local files and warns that it is slower | 2026-10-21 | Speed matters most day to day; the slower mode stays one setting away for playlists where the added dates matter. |
 | D13 | Backup and undo | A. Automatic backup plus one-click "Undo last shuffle": the order is saved to a local file before the first write and Undo writes it back | 2026-10-21 | The backup adds no Spotify calls (the app already reads every song to shuffle), so it costs no speed, and a fast rewrite cut off halfway needs a quick way back. |
-| D14 | Backlog features | pending (Phase 5) | | |
+| D14 | Backlog features | Undo (built in M4), start with Windows (#173) and open in Spotify after a shuffle (#174) for v1.0; the other ideas stay in the backlog for after v1.0 | 2026-12-18 | Delegated to Claude (P6-11). The two picks are low effort and make the tray app easier to live with; scheduled reshuffles, hotkeys and the rest can wait for real use after v1.0. |
 | D15 | Distribution format | pending (Phase 9) | | |
 | D16 | Code signing | pending (Phase 9) | | |
 | D17 | Client ID in release builds | pending (Phase 9) | | |
@@ -102,6 +102,8 @@ Claude fills this in after each answer.
 | P6-12 | v1.0 with no command prompt window (#163, M9) | Derek's requirement: the app must not need a command prompt open to run. The build is already windowed (`console=False` in packaging/fairshuffle.spec); M9 adds a Start menu shortcut and checks it starts under Smart App Control | 2026-12-18 | Derek typed it as a v1.0 requirement. |
 | P7-1 | How Undo handles a fast Undo that would drop local files (#126) | A. The Undo question offers "Use keep-order mode" first, then "Undo anyway" and Cancel, matching the shuffle question. Picking Undo's mode on its own (B) was the other option | 2026-12-18 | Delegated to Claude (P6-11). One familiar question in both places, and the user still sees what fast mode would remove. |
 | P7-2 | What FairShuffle does after a long 429 or a quota overrun, and how it words a 403 (#39, #40) | A. Say how long to wait, hold every call until Retry-After has passed and name the likely 403 causes (User Management list, owner's Premium). Retrying in the background until it works (B) was the other option | 2026-12-18 | Delegated to Claude (P6-11). Retrying while Spotify asks for quiet can lengthen the block, and the user can act on a clear time and cause. |
+| P7-3 | Close #36 (real-use notes) without days of use by Derek | A. Close it with D14 logged; the real-use findings so far are #126 and #127, and Derek files more after he tests v1.0 | 2026-12-18 | Delegated to Claude (P6-11). Derek is away until v1.0 is done, and his v1.0 test is the real-use pass. |
+| P7-4 | The full log and leak review (#42) found a Windows home path with a user name in two old commits of the decision log (fixed on main since) | A. Leave history as it is; the public repo already shows the same name through the licence. Rewriting history (B) needs Derek's own go (Rule 2) | 2026-12-18 | Delegated to Claude (P6-11). No secret leaked, and a rewrite of a public repo's history costs more than it hides. Derek can still ask for B. |
 
 ---
 
@@ -319,6 +321,8 @@ Decided 2026-10-21: A. Derek asked for a backup only if it doesn't slow the shuf
 ### D14: Backlog features (end of Phase 5, multi-select)
 
 Pick from PROJECT_PLAN section 9 after you have used the prototype. Claude shows the list with effort estimates.
+
+Decided 2026-12-18 under the delegation (P6-11): Undo was already built (D13), and "Start with Windows" (#173) and "Shuffle and open in Spotify" (#174) join M8 as options in the settings window and the picker. Several playlists at once, scheduled reshuffles, a global hotkey, copying Liked Songs, artist spacing, shuffle history and an update checker stay in the backlog for after v1.0. Derek can change these picks after he tests v1.0.
 
 ### D15: Distribution format (Phase 9)
 
