@@ -26,9 +26,11 @@ def account(qapp: QApplication) -> AccountController:
 
 @pytest.fixture
 def tray(account: AccountController) -> Iterator[TrayIcon]:
-    icon = TrayIcon(quit_app=lambda: None, account=account)
+    icon = TrayIcon(quit_app=lambda: None, account=account, offer_setup=False)
     yield icon
     icon.hide()
+    if icon.setup_window is not None:
+        icon.setup_window.hide()
 
 
 @pytest.fixture
@@ -79,8 +81,8 @@ def test_the_account_lines_come_first_in_the_menu(tray: TrayIcon) -> None:
         ),
         (
             AccountStatus(AccountState.SETUP_NEEDED),
-            "Spotify app not set up yet (see docs/spotify-setup.md)",
-            "&Sign in to Spotify…",
+            "Not connected to a Spotify app yet",
+            "&Set up FairShuffle…",
         ),
         (
             AccountStatus(AccountState.UNAVAILABLE),
@@ -124,7 +126,6 @@ def test_the_menu_follows_the_controller(account: AccountController, tray: TrayI
     [
         (AccountState.SIGNED_OUT, "sign_in"),
         (AccountState.SIGN_IN_AGAIN, "sign_in"),
-        (AccountState.SETUP_NEEDED, "sign_in"),
         (AccountState.SIGNING_IN, "cancel_sign_in"),
         (AccountState.SIGNED_IN, "sign_out"),
         (AccountState.UNAVAILABLE, "start"),

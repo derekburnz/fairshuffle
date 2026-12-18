@@ -202,12 +202,17 @@ def test_why_the_list_is_empty_is_announced_once(
 def test_every_settings_control_has_a_name_and_tab_order(
     qtbot: QtBot, shuffles: ShuffleController
 ) -> None:
-    window = SettingsWindow(shuffles, StartWithWindows(EXE, FakeRegistry()))
+    window = SettingsWindow(shuffles, StartWithWindows(EXE, FakeRegistry()), lambda: None)
     qtbot.addWidget(window)
 
     stops = tab_stops(window)
 
-    assert stops == [window.start_box, window.keep_box, window.close_button]
+    assert stops == [
+        window.start_box,
+        window.keep_box,
+        window.change_app_button,
+        window.close_button,
+    ]
     assert all(accessible_name(widget) for widget in stops)
     assert window.start_box.accessibleDescription()
     assert window.keep_box.accessibleDescription()

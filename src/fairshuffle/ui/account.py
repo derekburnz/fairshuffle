@@ -53,7 +53,7 @@ class AccountState(Enum):
     SIGNING_IN = auto()  # waiting for the user in the browser
     SIGNED_IN = auto()
     SIGN_IN_AGAIN = auto()  # Spotify ended the saved sign-in (six months, or revoked)
-    SETUP_NEEDED = auto()  # no Client ID in .env yet
+    SETUP_NEEDED = auto()  # no Client ID yet: the setup window asks for one (#50)
     UNAVAILABLE = auto()  # Spotify or Credential Manager couldn't be reached
 
 

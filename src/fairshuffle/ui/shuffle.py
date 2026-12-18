@@ -108,7 +108,7 @@ class ShuffleController(QObject):
 
     def set_keep_date_added(self, keep: bool) -> None:
         if keep != self._settings.keep_date_added:
-            self._settings = settings.Settings(keep_date_added=keep)
+            self._settings = settings.changed(keep_date_added=keep)
             settings.save(self._settings)
             self.keep_date_added_changed.emit(keep)
 
