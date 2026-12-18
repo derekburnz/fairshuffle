@@ -24,9 +24,9 @@ Claude fills this in after each answer.
 | D12 | Shuffle strategy | Fast replace by default, reorder as a setting (option D with the default reversed, in Derek's words): a shuffle rewrites the playlist in chunks of 100 (about 5 calls for 500 songs), and a setting switches to reorder in place, which keeps "date added", "added by" and local files and warns that it is slower | 2026-10-21 | Speed matters most day to day; the slower mode stays one setting away for playlists where the added dates matter. |
 | D13 | Backup and undo | A. Automatic backup plus one-click "Undo last shuffle": the order is saved to a local file before the first write and Undo writes it back | 2026-10-21 | The backup adds no Spotify calls (the app already reads every song to shuffle), so it costs no speed, and a fast rewrite cut off halfway needs a quick way back. |
 | D14 | Backlog features | Undo (built in M4), start with Windows (#173) and open in Spotify after a shuffle (#174) for v1.0; the other ideas stay in the backlog for after v1.0 | 2026-12-18 | Delegated to Claude (P6-11). The two picks are low effort and make the tray app easier to live with; scheduled reshuffles, hotkeys and the rest can wait for real use after v1.0. |
-| D15 | Distribution format | pending (Phase 9) | | |
-| D16 | Code signing | pending (Phase 9) | | |
-| D17 | Client ID in release builds | pending (Phase 9) | | |
+| D15 | Distribution format | C. Both: a per-user installer (FairShuffle-Setup.exe, made with Inno Setup) with a Start menu shortcut and an uninstaller, and the portable zip, both on GitHub Releases | 2026-12-18 | Delegated to Claude (P6-11). The installer is how FairShuffle runs with no command prompt window from a Start menu shortcut (#163), and the zip stays for people who don't want to install anything. |
+| D16 | Code signing | A. Unsigned, with the SmartScreen "More info, Run anyway" step and the checksum in the README. Paid signing (B) can follow later | 2026-12-18 | Delegated to Claude (P6-11). A certificate costs money every year and needs Derek's identity checked, which can't be delegated; Smart App Control ran the unsigned local build (P5-7). |
+| D17 | Client ID in release builds | A. Each user enters their own Client ID once, in a setup window that opens at the first start and shows the Redirect URI to copy; it is kept in `%APPDATA%\FairShuffle\settings.json`. A `.env` still wins for developers | 2026-12-18 | Delegated to Claude (P6-11). Works for anyone without the five-user limit of Derek's app, and nothing of Derek's ships in a build. |
 | D18 | Python version | A. Python 3.14 | 2026-10-13 | Newest stable branch; every library we need supports it. |
 | D19 | Project and dependency manager | A. uv | 2026-10-13 | One tool installs Python, the venv and a lockfile; common choice for new Python projects. |
 | D20 | Code quality tools | A. ruff + pyright + pytest | 2026-10-13 | One type checker shared by Claude, the editor and CI. |
@@ -338,6 +338,8 @@ Decided 2026-12-18 under the delegation (P6-11): Undo was already built (D13), a
 
 Recommendation: C if time allows, otherwise A.
 
+Decided 2026-12-18 under the delegation (P6-11): C, the installer and the zip (log row D15).
+
 ### D16: Code signing (Phase 9)
 
 | Option | Pros | Cons |
@@ -347,6 +349,8 @@ Recommendation: C if time allows, otherwise A.
 | C. Source only, with build instructions | No warning issue | Inconvenient for non-developers |
 
 Recommendation: A for a portfolio project.
+
+Decided 2026-12-18 under the delegation (P6-11): A, unsigned for v1.0 (log row D16).
 
 ### D17: Client ID in release builds (Phase 9)
 
@@ -358,6 +362,8 @@ Why it matters: development mode apps allow only 5 users, all allowlisted by the
 | B. Your Client ID built into the release | One-click for up to 4 friends you allowlist | Everyone else is blocked. Your ID is visible in the build (not a secret under PKCE, but it counts against your limits). |
 
 Recommendation: A, with B available as a private build for friends.
+
+Decided 2026-12-18 under the delegation (P6-11): A, entered once in a setup window rather than a typed .env (log row D17).
 
 ## Feature planning cards (2026-10-25)
 

@@ -35,19 +35,20 @@ After you approve the sign-in in your browser, Spotify sends the browser back to
 - `8888` is the port the listener uses. Plain `http` is fine because the traffic never leaves the machine; Spotify only allows `http` for loopback addresses.
 - `/callback` is the path the listener answers on.
 
-The value must match `SPOTIFY_REDIRECT_URI` in your `.env` character for character, or Spotify refuses the sign-in.
+The value must match the Redirect URI FairShuffle shows in its setup window (or `SPOTIFY_REDIRECT_URI` in a `.env`) character for character, or Spotify refuses the sign-in.
 
-## 2. Copy the Client ID into `.env`
+## 2. Give FairShuffle the Client ID
 
 1. After **Save**, the dashboard opens your app's **Basic Information** page (later, open it from the dashboard's app list). It shows the **Client ID** with a copy button. Do not click "View client secret"; FairShuffle never needs it. The Client ID also appears in the browser's address bar (`/dashboard/<Client ID>`), so keep that out of screenshots too.
-2. In PowerShell, in the project folder, make your own `.env` from the template:
+2. **Installed FairShuffle (v1.0 and later):** the **Set up FairShuffle** window opens by itself the first time FairShuffle starts (later, pick **Set up FairShuffle…** in the tray menu, or **Change Spotify app…** in Settings). It also shows the Redirect URI with a **Copy** button for step 1. Paste the Client ID into the box and press **Save**; your browser then opens for the Spotify sign-in. FairShuffle keeps the Client ID in `%APPDATA%\FairShuffle\settings.json`, on your PC only.
+3. **Running from source (developers):** a `.env` file wins over the setup window. In PowerShell, in the project folder:
 
    ```powershell
    Copy-Item .env.example .env
    notepad .env
    ```
 
-3. Replace `your-client-id-here` with your Client ID. Leave `SPOTIFY_REDIRECT_URI` as `http://127.0.0.1:8888/callback`. Save and close Notepad.
+   Replace `your-client-id-here` with your Client ID. Leave `SPOTIFY_REDIRECT_URI` as `http://127.0.0.1:8888/callback`. Save and close Notepad. A `.env` next to `FairShuffle.exe` works the same way for the portable zip.
 
 `.env` is listed in `.gitignore`, so Git never commits it, and Claude Code's settings block its file tools from reading it. Keep your Client ID out of commits, issues, pull requests, screenshots and chat. It is not a password, but it is tied to your Spotify account and to your app's user limit, so the project treats it as private (Rule 2 in `CLAUDE.md`).
 
@@ -70,9 +71,9 @@ True Shuffle (the tick box in the tray menu) controls playback in your Spotify a
 | What you see | Likely cause | Fix |
 |--------------|--------------|-----|
 | "Insecure redirect URI" or "This redirect URI is not secure" in the Create app form | The address uses `localhost`, or is `http` without a port | Type `http://127.0.0.1:8888/callback` exactly |
-| A Spotify error page about the redirect URI when you sign in | The Redirect URI in the dashboard and `SPOTIFY_REDIRECT_URI` in `.env` differ (often a missing `/callback`, a trailing slash or another port) | Make both read `http://127.0.0.1:8888/callback` exactly |
-| A Spotify error page about the client when you sign in | The Client ID in `.env` is wrong or has extra spaces | Copy it again from the app's Basic Information page |
-| FairShuffle starts with "SPOTIFY_CLIENT_ID is not set" | `.env` is missing, or still has `your-client-id-here` | Do step 2 again |
+| A Spotify error page about the redirect URI when you sign in | The Redirect URI in the dashboard and the one FairShuffle shows (or `SPOTIFY_REDIRECT_URI` in `.env`) differ (often a missing `/callback`, a trailing slash or another port) | Make both read `http://127.0.0.1:8888/callback` exactly |
+| A Spotify error page about the client when you sign in | The Client ID is wrong | Copy it again from the app's Basic Information page and enter it with **Change Spotify app…** in Settings (or fix `.env`) |
+| FairShuffle says it "needs the Client ID of your own Spotify app" | No Client ID saved yet, or a `.env` still has `your-client-id-here` | Do step 2 again |
 | Sign-in works, but FairShuffle reports access denied (403) | Your account isn't on the app's User Management list | Add it, as in step 3 |
 | The form shows "Upgrade to Spotify Premium to access the Web API" and **Web API** can't be ticked | The owner account doesn't have Premium | Use a Premium account to own the app |
 | An app that used to work stops working | The owner's Premium lapsed | Renew it; the app works again once it is active |

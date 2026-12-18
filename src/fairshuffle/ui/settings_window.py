@@ -13,6 +13,8 @@ window opens, so it matches a change made on Windows' Startup apps page.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
@@ -34,6 +36,7 @@ START_NOTE = "FairShuffle waits in the tray, ready to shuffle. Off by default."
 START_NOT_AVAILABLE = "Only the installed FairShuffle.exe can start with Windows."
 START_FAILED = "Windows didn't allow the change. Try again, or use Settings > Apps > Startup."
 KEEP_DATE_ADDED = "&Keep date added when shuffling (slower)"
+CHANGE_APP_NOTE = "Use the Client ID of another Spotify developer app. You then sign in again."
 KEEP_NOTE = (
     "Moves the songs one at a time, so each keeps its date added and local files stay. "
     "Unticked, FairShuffle rewrites the list in a few seconds."
@@ -54,7 +57,12 @@ def _note(text: str) -> QLabel:
 class SettingsWindow(QWidget):
     """A small window of tick boxes that take effect when ticked."""
 
-    def __init__(self, shuffles: ShuffleController, startup: StartWithWindows) -> None:
+    def __init__(
+        self,
+        shuffles: ShuffleController,
+        startup: StartWithWindows,
+        change_app: Callable[[], None] | None = None,
+    ) -> None:
         super().__init__(None, Qt.WindowType.Dialog)
         self._shuffles = shuffles
         self._startup = startup
@@ -73,6 +81,15 @@ class SettingsWindow(QWidget):
         shuffles.keep_date_added_changed.connect(self.keep_box.setChecked)
         keep_note = _note(KEEP_NOTE)
 
+        # Opens the setup window to point FairShuffle at another Spotify app (#50).
+        self.change_app_button = QPushButton("Change Spotify &app\u2026")
+        self.change_app_button.setAccessibleDescription(CHANGE_APP_NOTE)
+        if change_app is not None:
+            self.change_app_button.clicked.connect(change_app)
+        self.change_app_button.setVisible(change_app is not None)
+        change_note = _note(CHANGE_APP_NOTE)
+        change_note.setVisible(change_app is not None)
+
         self.close_button = QPushButton("Close")
         self.close_button.clicked.connect(self.hide)
         self.close_button.setDefault(True)
@@ -88,6 +105,9 @@ class SettingsWindow(QWidget):
         layout.addSpacing(10)
         layout.addWidget(self.keep_box)
         layout.addWidget(keep_note)
+        layout.addSpacing(10)
+        layout.addWidget(self.change_app_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(change_note)
         layout.addSpacing(14)
         layout.addLayout(buttons)
 

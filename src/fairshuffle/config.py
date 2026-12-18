@@ -1,10 +1,13 @@
 """Reads FairShuffle's Spotify settings: the Client ID and the Redirect URI.
 
-In development they come from the environment first, then from the gitignored .env file at the
-top of the project folder (P2-3), so a value set in the shell always wins over the file. That
-also lets tests give every run fake values without ever reading a developer's real .env. The
-prototype .exe reads a .env the user puts next to FairShuffle.exe instead (P5-4); the build never
-ships one. How the public release gets a Client ID is decided later (D17).
+They come from the environment first, then from a .env file: the gitignored one at the top of
+the project folder when running from source (P2-3), or one next to FairShuffle.exe (P5-4; the
+build never ships one). A value set in the shell always wins, which also lets tests give every
+run fake values without ever reading a developer's real .env.
+
+Since v1.0 (D17 A, #50) most people never make a .env: FairShuffle asks for the Client ID of
+their own Spotify app once, in the setup window, and keeps it in settings.json. That is the last
+place looked, so a developer's .env still wins.
 
 The Client ID is registered with mask_secret() as soon as it is read, so it can't reach a log.
 """
@@ -13,19 +16,24 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import dotenv_values
 
 from fairshuffle.auth.loopback import InvalidRedirectUri, RedirectTarget
+from fairshuffle.storage import settings as saved_settings
 from fairshuffle.storage.logging_setup import mask_secret
 
 CLIENT_ID_VARIABLE = "SPOTIFY_CLIENT_ID"
 REDIRECT_URI_VARIABLE = "SPOTIFY_REDIRECT_URI"
 DEFAULT_REDIRECT_URI = "http://127.0.0.1:8888/callback"
 PLACEHOLDER_CLIENT_ID = "your-client-id-here"  # the value in .env.example
-SETUP_GUIDE = "docs/spotify-setup.md"
+NOT_SET_UP = (
+    'FairShuffle needs the Client ID of your own Spotify app. Pick "Set up FairShuffle" in the '
+    "tray menu; it takes about five minutes, once."
+)
 
 
 class ConfigError(Exception):
@@ -55,21 +63,31 @@ def _built() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
-def load_settings(env_file: Path | None = None) -> SpotifySettings:
-    """Read the settings from the environment, falling back to env_file (default: dev .env)."""
+def _reader(env_file: Path | None) -> Callable[[str], str]:
     path = env_file if env_file is not None else dev_env_file()
     file_values = dotenv_values(path) if path is not None and path.is_file() else {}
 
     def read(name: str) -> str:
         return (os.environ.get(name) or file_values.get(name) or "").strip()
 
+    return read
+
+
+def redirect_uri(env_file: Path | None = None) -> str:
+    """The Redirect URI to register in the Spotify dashboard, for the setup window to show."""
+    return _reader(env_file)(REDIRECT_URI_VARIABLE) or DEFAULT_REDIRECT_URI
+
+
+def load_settings(env_file: Path | None = None) -> SpotifySettings:
+    """Read the settings from the environment, then env_file (default: the dev or exe .env),
+    then the Client ID saved by the setup window."""
+    read = _reader(env_file)
     client_id = read(CLIENT_ID_VARIABLE)
-    if not client_id or client_id == PLACEHOLDER_CLIENT_ID:
-        where = "a .env file next to FairShuffle.exe" if _built() else ".env"
-        raise ConfigError(
-            f"{CLIENT_ID_VARIABLE} is not set. Register your Spotify app and put its Client ID "
-            f"in {where}, as {SETUP_GUIDE} in FairShuffle's GitHub repository describes."
-        )
+    if client_id == PLACEHOLDER_CLIENT_ID:
+        client_id = ""
+    client_id = client_id or saved_settings.load().client_id or ""
+    if not client_id:
+        raise ConfigError(NOT_SET_UP)
     mask_secret(client_id)
 
     redirect_uri = read(REDIRECT_URI_VARIABLE) or DEFAULT_REDIRECT_URI

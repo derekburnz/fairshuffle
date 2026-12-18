@@ -1,8 +1,13 @@
 """The user's FairShuffle settings, kept between runs in %APPDATA%\\FairShuffle\\settings.json.
 
-For now it holds one choice: whether shuffles keep each song's "date added" (keep-order mode,
-P4-4). A missing or damaged file gives the defaults, and a file that can't be saved only means
-the choice is forgotten at the next start, so neither ever stops the app.
+It holds whether shuffles keep each song's "date added" (keep-order mode, P4-4) and, since
+v1.0 (D17 A, #50), the Client ID of the user's own Spotify app, entered once in the setup window.
+A Client ID is a public app name, not a secret (sign-in uses PKCE), but it is tied to the user's
+Spotify account, so it is masked in logs like the .env value and never shows in a repr.
+
+A missing or damaged file gives the defaults, and a file that can't be saved only means the
+choice is forgotten at the next start, so neither ever stops the app. changed() reads the file
+fresh before it writes, so the two windows that save settings never undo each other's change.
 """
 
 from __future__ import annotations
@@ -10,14 +15,18 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from fairshuffle.storage.paths import settings_file
 
 MAX_FILE_BYTES = 100_000  # a few bytes in practice; anything bigger isn't ours
+# Spotify's Client IDs are 32 hex characters today; letters and digits of a sane length are
+# accepted so a future format still works, and nothing else (no spaces, quotes or line breaks).
+CLIENT_ID = re.compile(r"[0-9A-Za-z]{16,64}")
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +34,11 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class Settings:
     keep_date_added: bool = False  # fast mode is the default (D12)
+    client_id: str | None = field(default=None, repr=False)  # the user's own Spotify app (D17)
+
+
+def valid_client_id(text: str) -> bool:
+    return CLIENT_ID.fullmatch(text) is not None
 
 
 def load() -> Settings:
@@ -43,7 +57,10 @@ def load() -> Settings:
         log.warning("The settings file couldn't be read; using the defaults")
         return Settings()
     keep = data.get("keep_date_added", False)
-    return Settings(keep_date_added=keep if isinstance(keep, bool) else False)
+    client_id = data.get("client_id")
+    if not (isinstance(client_id, str) and valid_client_id(client_id)):
+        client_id = None
+    return Settings(keep_date_added=keep if isinstance(keep, bool) else False, client_id=client_id)
 
 
 def save(settings: Settings) -> bool:
@@ -51,11 +68,20 @@ def save(settings: Settings) -> bool:
     path = settings_file()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        _write_atomically(path, json.dumps({"keep_date_added": settings.keep_date_added}))
+        data: dict[str, Any] = {"keep_date_added": settings.keep_date_added}
+        if settings.client_id is not None:
+            data["client_id"] = settings.client_id
+        _write_atomically(path, json.dumps(data))
     except OSError:
         log.warning("Saving the settings failed")
         return False
     return True
+
+
+def changed(**changes: Any) -> Settings:
+    """The saved settings, read fresh, with the given fields changed, ready for save(). Reading
+    first means a change made in one window keeps whatever another window saved."""
+    return replace(load(), **changes)
 
 
 def _write_atomically(path: Path, text: str) -> None:
