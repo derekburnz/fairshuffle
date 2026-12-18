@@ -6,6 +6,8 @@
 
 **A true shuffle player for Spotify.**
 
+![FairShuffle's picker shuffling a playlist, with the progress bar and time left, then Open in Spotify](docs/screenshots/demo.gif)
+
 A Windows 11 tray app that gives your Spotify playlists a true Fisher-Yates shuffle, two ways:
 
 - **True Shuffle:** while a playlist plays in the Spotify app, tick True Shuffle in FairShuffle's tray menu. The rest of the playlist carries on in a fair random order in Spotify itself, and the playlist is never changed.
