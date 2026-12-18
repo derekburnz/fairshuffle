@@ -189,12 +189,14 @@ FairShuffle acts as a remote control: the Spotify app plays the audio, and FairS
 |------|----------------------------|----------|
 | Python | 3.14 (`.python-version`; 3.14.8 locally) | the app |
 | uv | 0.13.1 (installed in P0-3) | Python install, venv, dependencies, lockfile |
-| PySide6-Essentials | 6.12.0 (released 2026-10-08) | tray, windows, local socket |
-| ruff | 0.17.1 (P0-24) | format and lint, including the `S` security rules |
+| PySide6-Essentials | 6.12.1 | tray, windows, local socket |
+| ruff | 0.17.7 (P0-24) | format and lint, including the `S` security rules |
 | pyright | 1.1.414 (with bundled Node) | type checking, same engine as the pyright-lsp plugin |
-| pytest, pytest-qt, pytest-cov | 9.1.1, 4.5.0, 7.1.0 | tests and coverage |
+| pytest, pytest-qt, pytest-cov | 9.2.0, 4.5.0, 7.1.0 | tests and coverage |
 | pre-commit | 4.7.0 | runs gitleaks, ruff and hygiene hooks before every commit |
 | gitleaks | 8.30.1 | pre-commit hook and CI secret scan |
 | PyInstaller | 6.22.3 (D25, in the `build` dependency group) | `scripts/build_exe.py` builds `dist/FairShuffle/` from `packaging/fairshuffle.spec` |
+| Inno Setup | 6 (on GitHub's Windows runners; `winget install JRSoftware.InnoSetup` locally) | `scripts/build_exe.py --installer` wraps the folder in the per-user installer from `packaging/fairshuffle.iss` (D15 C, P9-1) |
+| Pillow | 13.0 (`docs` group) | writes the README demo GIF in `scripts/make_screenshots.py` (P8-5) |
 
 A sample project with the proposed `pyproject.toml` resolved and locked cleanly with uv on Python 3.14.8, and ruff and pyright ran clean on it.

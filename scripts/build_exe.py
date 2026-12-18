@@ -2,6 +2,11 @@
 
     uv run --group build python scripts/build_exe.py         # makes dist/FairShuffle/
     uv run --group build python scripts/build_exe.py --zip   # and dist/FairShuffle-<version>-...zip
+    uv run --group build python scripts/build_exe.py --installer  # and ...-setup.exe
+
+The installer (D15 C, #163) comes from Inno Setup 6 following packaging/fairshuffle.iss. Install
+Inno Setup first (winget install JRSoftware.InnoSetup, or set ISCC to its ISCC.exe); CI's Windows
+runners have it.
 
 PyInstaller follows packaging/fairshuffle.spec. It bundles Python, Qt and FairShuffle's code,
 so the folder runs on a PC without Python. It builds for the system it runs on, so run it on
@@ -15,6 +20,7 @@ code signed yet (D16), so Smart App Control or SmartScreen may block it on a PC 
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -23,6 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "packaging" / "fairshuffle.spec"
+ISS = ROOT / "packaging" / "fairshuffle.iss"
 DIST = ROOT / "dist"
 WORK = ROOT / "build" / "pyinstaller"
 NAME = "FairShuffle"
@@ -96,9 +103,62 @@ def make_zip(folder: Path, app_version: str) -> Path:
     return Path(archive)
 
 
-def main(argv: Sequence[str] | None = None, build: Callable[[], None] = run_pyinstaller) -> int:
+def installer_name(app_version: str) -> str:
+    return f"{NAME}-{app_version}-setup.exe"
+
+
+def find_iscc() -> Path:
+    """Inno Setup's compiler: the ISCC environment variable, then PATH, then where Inno Setup 6
+    installs for all users or for one user."""
+    candidates: list[str | None] = [os.environ.get("ISCC"), shutil.which("iscc")]
+    for base in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        folder = os.environ.get(base)
+        if folder:
+            sub = "Programs/Inno Setup 6" if base == "LOCALAPPDATA" else "Inno Setup 6"
+            candidates.append(str(Path(folder) / sub / "ISCC.exe"))
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return Path(candidate)
+    raise BuildError("Inno Setup 6 isn't installed. Run: winget install JRSoftware.InnoSetup")
+
+
+def iscc_command(iscc: Path, folder: Path, app_version: str) -> list[str]:
+    return [
+        str(iscc),
+        "/Q",  # quiet: only errors and warnings
+        f"/DAppVersion={app_version}",
+        f"/DSourceDir={folder}",
+        f"/DOutputDir={DIST}",
+        str(ISS),
+    ]
+
+
+def run_iscc(command: Sequence[str]) -> None:
+    if subprocess.run(command, cwd=ROOT, check=False).returncode != 0:  # noqa: S603  # fixed args
+        raise BuildError("Inno Setup failed; its output above says why.")
+
+
+def make_installer(
+    folder: Path, app_version: str, compile_setup: Callable[[Sequence[str]], None] = run_iscc
+) -> Path:
+    """Wrap the folder in a per-user installer with a Start menu shortcut."""
+    compile_setup(iscc_command(find_iscc(), folder, app_version))
+    setup = DIST / installer_name(app_version)
+    if not setup.is_file():
+        raise BuildError(f"Inno Setup finished but {setup.name} is missing.")
+    return setup
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    build: Callable[[], None] = run_pyinstaller,
+    compile_setup: Callable[[Sequence[str]], None] = run_iscc,
+) -> int:
     parser = argparse.ArgumentParser(description="Build the FairShuffle folder with PyInstaller.")
     parser.add_argument("--zip", action="store_true", help="also zip the folder for a release")
+    parser.add_argument(
+        "--installer", action="store_true", help="also make the installer with Inno Setup"
+    )
     args = parser.parse_args(argv)
     app_version = version()
     folder = DIST / NAME
@@ -106,6 +166,7 @@ def main(argv: Sequence[str] | None = None, build: Callable[[], None] = run_pyin
         build()
         finish_folder(folder)
         archive = make_zip(folder, app_version) if args.zip else None
+        setup = make_installer(folder, app_version, compile_setup) if args.installer else None
     except BuildError as error:
         print(f"Build failed: {error}", file=sys.stderr)
         return 1
@@ -113,6 +174,8 @@ def main(argv: Sequence[str] | None = None, build: Callable[[], None] = run_pyin
     print(f"Built FairShuffle {app_version} in {DIST.name}/{NAME}")
     if archive is not None:
         print(f"Zipped it as {DIST.name}/{archive.name}")
+    if setup is not None:
+        print(f"Made the installer {DIST.name}/{setup.name}")
     return 0
 
 
