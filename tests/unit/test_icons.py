@@ -26,6 +26,15 @@ def make_icons() -> ModuleType:
     return module
 
 
+def biggest_difference(first: QImage, second: QImage) -> int:
+    """The largest gap in any colour channel of any pixel. Anti-aliased edges can come out a
+    shade apart on another CPU, so the files are checked to match closely, not byte for byte."""
+    assert first.size() == second.size()
+    one = bytes(first.convertToFormat(QImage.Format.Format_ARGB32).constBits())
+    two = bytes(second.convertToFormat(QImage.Format.Format_ARGB32).constBits())
+    return max(abs(a - b) for a, b in zip(one, two, strict=True))
+
+
 def colour_at(image: QImage, x: float, y: float) -> QColor:
     return image.pixelColor(round(x * (image.width() - 1)), round(y * (image.height() - 1)))
 
@@ -56,7 +65,7 @@ def test_the_icon_files_match_the_drawings(qapp: QApplication) -> None:
     for name, data in make_icons().icon_files().items():
         saved = (ROOT / "assets" / "icons" / name).read_bytes()
         if name.endswith(".png"):
-            assert QImage.fromData(saved) == QImage.fromData(data), name
+            assert biggest_difference(QImage.fromData(saved), QImage.fromData(data)) <= 16, name
         else:
             assert saved[:6] == data[:6], name  # same number of sizes
 
