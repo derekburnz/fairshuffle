@@ -115,7 +115,8 @@ def running_text(progress: Progress) -> str:
     name = quoted(progress.playlist.name or UNTITLED)
     verb = "Shuffling" if progress.action is Action.SHUFFLE else "Putting back"
     if progress.total:
-        return f"{verb} {name}\u2026 {progress.done:,} of {progress.total:,} steps"
+        steps = "step" if progress.total == 1 else "steps"
+        return f"{verb} {name}\u2026 {progress.done:,} of {progress.total:,} {steps}"
     return f"{verb} {name}\u2026"
 
 
@@ -125,7 +126,7 @@ def finished_text(finished: Finished) -> str:
     name = quoted(finished.playlist.name or UNTITLED)
     if outcome.result is Result.DONE and outcome.changed:
         if finished.action is Action.SHUFFLE:
-            done = f"Shuffled {name}. Play it from track 1 with shuffle off."
+            done = f"Shuffled {name}. Play it from track 1 with Spotify's shuffle off."
         else:
             done = f"Put back the order of {name} from before the shuffle."
         return f"{done} {outcome.message}".strip()
@@ -371,10 +372,12 @@ class PlaylistPicker(QWidget):
             self,
             f"Undo the shuffle of {quoted(playlist.name or UNTITLED)}?",
             finished.outcome.message,
-            ["&Undo anyway", "Cancel"],
-            default=1,
+            ["Use &keep-order mode", "&Undo anyway", "Cancel"],
+            default=0,
         )
-        if answer == 0:
+        if answer == 0:  # #126, P7-1: the same way out the shuffle question offers
+            self._shuffles.undo(playlist, Mode.KEEP_ORDER)
+        elif answer == 1:
             self._shuffles.undo(playlist, Mode.FAST, allowed_losses=losses)
         else:
             self.status_label.setText("Cancelled. Nothing was changed.")

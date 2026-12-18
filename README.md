@@ -65,7 +65,7 @@ Open the playlist in Spotify, **turn Spotify's shuffle off** and start from **tr
 
 ### Undo
 
-Pick the playlist and press **Undo** to put back the order from before its last shuffle. Undo is greyed out for a playlist FairShuffle has no backup of. If songs were added since the shuffle, a fast Undo asks before removing them, and if a shuffle stops partway (a lost connection, say), FairShuffle offers Undo straight away.
+Pick the playlist and press **Undo** to put back the order from before its last shuffle. Undo is greyed out for a playlist FairShuffle has no backup of. If songs were added since the shuffle, or the playlist has local files, a fast Undo asks before removing them and offers keep-order mode instead, and if a shuffle stops partway (a lost connection, say), FairShuffle offers Undo straight away.
 
 ### True Shuffle (play in a fair order without changing the playlist)
 
