@@ -53,6 +53,7 @@ from PySide6.QtWidgets import (
 
 from fairshuffle.shuffle.runner import Mode, Result
 from fairshuffle.spotify.models import Playlist
+from fairshuffle.ui.a11y import announce
 from fairshuffle.ui.account import AccountController, AccountState, AccountStatus
 from fairshuffle.ui.links import Opener, open_in_spotify
 from fairshuffle.ui.playlists import PlaylistController, PlaylistsState, PlaylistsStatus
@@ -297,6 +298,7 @@ class PlaylistPicker(QWidget):
 
         self.keep_date_added = QCheckBox(KEEP_DATE_ADDED)
         self.keep_date_added.setToolTip(KEEP_DATE_ADDED_TIP)
+        self.keep_date_added.setAccessibleDescription(KEEP_DATE_ADDED_TIP)
         self.keep_date_added.setChecked(shuffles.keep_date_added)
         self.keep_date_added.toggled.connect(shuffles.set_keep_date_added)
         shuffles.keep_date_added_changed.connect(self.keep_date_added.setChecked)
@@ -392,7 +394,7 @@ class PlaylistPicker(QWidget):
     def show_finished(self, finished: Finished) -> None:
         """Say how a run ended, asking first when the user has a choice to make."""
         outcome = finished.outcome
-        self.status_label.setText(finished_text(finished))
+        self._say(finished_text(finished))
         done = outcome.result is Result.DONE and outcome.changed
         self._open_target = finished.playlist if done else None
         self._update_buttons()
@@ -423,7 +425,7 @@ class PlaylistPicker(QWidget):
         elif answer == 1:
             self._shuffles.shuffle(playlist, Mode.FAST, allowed_losses=losses)
         else:
-            self.status_label.setText("Cancelled. Nothing was changed.")
+            self._say("Cancelled. Nothing was changed.")
 
     def _ask_undo_losses(self, finished: Finished) -> None:
         playlist, losses = finished.playlist, finished.outcome.losses
@@ -439,7 +441,7 @@ class PlaylistPicker(QWidget):
         elif answer == 1:
             self._shuffles.undo(playlist, Mode.FAST, allowed_losses=losses)
         else:
-            self.status_label.setText("Cancelled. Nothing was changed.")
+            self._say("Cancelled. Nothing was changed.")
 
     def _offer_undo(self, finished: Finished) -> None:
         """The run stopped after something may have been written: offer the backup."""
@@ -458,7 +460,7 @@ class PlaylistPicker(QWidget):
 
     def open_in_spotify(self) -> None:
         if self._open_target is not None and not self._open(self._open_target.id):
-            self.status_label.setText("Couldn't open Spotify. Open the playlist there yourself.")
+            self._say("Couldn't open Spotify. Open the playlist there yourself.")
 
     def _bring_forward(self) -> None:
         self.show()
@@ -494,7 +496,9 @@ class PlaylistPicker(QWidget):
             self.status_label.setText("Loading your playlists…")
         elif status.state is PlaylistsState.FAILED:
             message = status.message or "Couldn't load your playlists."
-            self.status_label.setText(f"{message} {KEPT_LIST}" if total else message)
+            text = f"{message} {KEPT_LIST}" if total else message
+            if text != self.status_label.text():  # typing a search redraws this; say it once
+                self._say(text)
         elif status.state is PlaylistsState.READY:
             self.status_label.setText(list_summary(total, matching) if total else "")
         else:
@@ -514,7 +518,15 @@ class PlaylistPicker(QWidget):
             return EMPTY
         return ""
 
+    def _say(self, text: str) -> None:
+        """Show text on the status line and have a screen reader read it (#47). For results and
+        problems only: the running progress changes too often to read out each step."""
+        self.status_label.setText(text)
+        announce(self.status_label, text)
+
     def _show_placeholder(self, text: str) -> None:
+        if text != self.placeholder.text():
+            announce(self.placeholder, text)  # why the list is empty, said once per change
         self.placeholder.setText(text)
         self.body.setCurrentWidget(self.placeholder if text else self.list)
 

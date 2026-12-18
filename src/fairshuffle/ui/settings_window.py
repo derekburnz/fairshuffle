@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from fairshuffle.storage.startup import StartWithWindows
+from fairshuffle.ui.a11y import announce
 from fairshuffle.ui.shuffle import ShuffleController
 
 TITLE = "FairShuffle Settings"
@@ -112,6 +113,8 @@ class SettingsWindow(QWidget):
     def _on_start_toggled(self, on: bool) -> None:
         changed = self._startup.set_on(on)
         self._show_start_state(None if changed else START_FAILED)
+        if not changed:
+            announce(self.start_note, START_FAILED)  # the box flipped back; say why (#47)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802  # Qt's name
         if event.key() == Qt.Key.Key_Escape:
