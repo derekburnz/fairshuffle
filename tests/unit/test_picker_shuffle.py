@@ -159,7 +159,7 @@ def test_shuffle_runs_on_the_selected_playlist_and_shows_progress(
 
     assert runs.calls == [("shuffle", "fakeplaylist1", Mode.FAST, 0)]
     assert picker.status_label.text() == (
-        "Shuffled “Road Trip”. Play it from track 1 with shuffle off."
+        "Shuffled “Road Trip”. Play it from track 1 with Spotify's shuffle off."
     )
     assert picker.shuffle_button.isEnabled()
     assert picker.undo_button.isEnabled()  # there is a backup now
@@ -247,14 +247,21 @@ def test_fast_mode_asks_before_dropping_local_files(
     assert not picker.keep_date_added.isChecked()  # the answer is for this run only
 
 
-@pytest.mark.parametrize(("answer", "reruns"), [(0, True), (1, False)])
+@pytest.mark.parametrize(
+    ("answer", "rerun"),
+    [
+        (0, ("undo", "fakeplaylist1", Mode.KEEP_ORDER, 0)),  # #126: keep-order, no box needed
+        (1, ("undo", "fakeplaylist1", Mode.FAST, 3)),
+        (2, None),
+    ],
+)
 def test_a_fast_undo_asks_before_removing_songs_added_since(
     picker: PlaylistPicker,
     jobs: HeldJobs,
     runs: Runs,
     dialogs: Dialogs,
     answer: int,
-    reruns: bool,
+    rerun: tuple[str, str, Mode, int] | None,
 ) -> None:
     back_up()
     model = picker.list.model()
@@ -267,13 +274,20 @@ def test_a_fast_undo_asks_before_removing_songs_added_since(
     jobs.release()
 
     assert dialogs.asked == [
-        ("Undo the shuffle of “Road Trip”?", message, ["&Undo anyway", "Cancel"], 1)
+        (
+            "Undo the shuffle of “Road Trip”?",
+            message,
+            ["Use &keep-order mode", "&Undo anyway", "Cancel"],
+            0,
+        )
     ]
-    if reruns:
+    if rerun is not None:
         jobs.release()
-        assert runs.calls[-1] == ("undo", "fakeplaylist1", Mode.FAST, 3)
+        assert runs.calls[-1] == rerun
+        assert not picker.keep_date_added.isChecked()  # the answer is for this run only
     else:
         assert jobs.jobs == []
+        assert picker.status_label.text() == "Cancelled. Nothing was changed."
 
 
 @pytest.mark.parametrize(
@@ -447,3 +461,10 @@ def test_the_dialog_shows_its_text_as_plain_text(
     assert answer == 1  # nothing clicked counts as the last, safe button
     assert seen[0].textFormat() is Qt.TextFormat.PlainText
     assert seen[0].text() == HOSTILE
+
+
+@pytest.mark.parametrize(("done", "total", "text"), [(1, 1, "1 of 1 step"), (1, 2, "1 of 2 steps")])
+def test_the_progress_line_counts_steps_in_words(done: int, total: int, text: str) -> None:
+    progress = Progress(Action.SHUFFLE, playlist(1, "Road Trip"), done, total)
+
+    assert running_text(progress) == f"Shuffling “Road Trip”… {text}"
