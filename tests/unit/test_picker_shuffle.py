@@ -21,6 +21,7 @@ from fairshuffle.ui.picker import (
     finished_text,
     quoted,
     running_text,
+    time_left,
 )
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController
@@ -150,9 +151,12 @@ def test_shuffle_runs_on_the_selected_playlist_and_shows_progress(
     assert not picker.refresh_button.isEnabled()
     assert not picker.keep_date_added.isEnabled()
     assert not picker.cancel_button.isHidden()
+    assert not picker.progress_bar.isHidden()
+    assert picker.progress_bar.maximum() == 0  # busy until the run knows its steps
 
     shuffles._on_progress(12, 59)
     assert picker.status_label.text() == "Shuffling “Road Trip”… 12 of 59 steps"
+    assert (picker.progress_bar.value(), picker.progress_bar.maximum()) == (12, 59)
 
     back_up()  # what the real runner does before its first write
     jobs.release()
@@ -164,6 +168,7 @@ def test_shuffle_runs_on_the_selected_playlist_and_shows_progress(
     assert picker.shuffle_button.isEnabled()
     assert picker.undo_button.isEnabled()  # there is a backup now
     assert picker.cancel_button.isHidden()
+    assert picker.progress_bar.isHidden()
     assert picker.refresh_button.isEnabled()
 
 
@@ -468,3 +473,50 @@ def test_the_progress_line_counts_steps_in_words(done: int, total: int, text: st
     progress = Progress(Action.SHUFFLE, playlist(1, "Road Trip"), done, total)
 
     assert running_text(progress) == f"Shuffling “Road Trip”… {text}"
+
+
+def at(done: int, total: int, seconds: float) -> tuple[Progress, float]:
+    progress = Progress(Action.SHUFFLE, playlist(1, "Road Trip"), done, total, started=100.0)
+    return progress, 100.0 + seconds
+
+
+@pytest.mark.parametrize(
+    ("done", "total", "seconds", "text"),
+    [
+        (2, 60, 10, ""),  # too few steps to go on
+        (10, 60, 1, ""),  # too soon
+        (60, 60, 20, ""),  # nothing left
+        (10, 60, 4, "about 20 seconds left"),
+        (10, 60, 7, "about 35 seconds left"),
+        (59, 60, 30, "about 5 seconds left"),
+        (10, 60, 11.8, "less than a minute left"),
+        (10, 600, 10, "about 10 minutes left"),
+        (100, 1000, 7, "about 1 minute left"),
+    ],
+)
+def test_the_time_left_comes_from_the_pace_so_far(
+    done: int, total: int, seconds: float, text: str
+) -> None:
+    progress, now = at(done, total, seconds)
+
+    assert time_left(progress, now) == text
+
+
+def test_the_progress_line_adds_the_time_left_once_known() -> None:
+    progress, now = at(10, 60, 4)
+
+    assert (
+        running_text(progress, now)
+        == "Shuffling “Road Trip”… 10 of 60 steps, about 20 seconds left"
+    )
+
+
+def test_progress_updates_keep_the_start_time(
+    shuffles: ShuffleController, picker: PlaylistPicker
+) -> None:
+    picker.shuffle_button.click()
+    started = shuffles.running.started  # type: ignore[union-attr]
+
+    shuffles._on_progress(3, 10)
+
+    assert shuffles.running.started == started  # type: ignore[union-attr]
