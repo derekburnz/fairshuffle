@@ -103,6 +103,74 @@ def test_the_song_on_now_carries_on_and_the_rest_follow_in_our_order(
     assert session.order == tuple(expected_order())
 
 
+def test_a_song_change_while_the_playlist_is_read_is_the_song_that_carries_on(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    # Live test run 4 (#160): the song on changed between the first read and the play.
+    def next_song_after_first_read(reads: int) -> None:
+        if reads == 1:
+            app.press_next()
+            app.progress_ms = 5_000
+
+    app.after_state_read = next_song_after_first_read
+
+    session = start(client)
+
+    moved_on = SONGS[SONGS.index(NOW) + 1]
+    assert session.order[0] == moved_on
+    assert app.current == moved_on
+    assert app.progress_ms == 5_000  # the newer read's point in the song
+
+
+def test_a_song_list_that_starts_at_0_s_jumps_back_to_the_same_point(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    app.uris_ignore_position = True  # live test run 5 (#160)
+
+    start(client)
+
+    assert app.current == NOW
+    assert app.progress_ms == 42_000
+    seeks = [call for call in app.commands() if call.path.endswith("/seek")]
+    assert [call.query["position_ms"] for call in seeks] == [["42000"]]
+
+
+def test_no_seek_when_the_play_kept_the_point(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    start(client)
+
+    assert not [call for call in app.commands() if call.path.endswith("/seek")]
+
+
+def test_both_reads_are_logged_without_songs(
+    client: SpotifyClient,
+    spotify: FakeSpotify,
+    app: FakePlayer,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+
+    start(client)
+
+    assert "Player read again before dealing: same song yes, 42 s then 42 s in" in caplog.text
+    assert "fakesong" not in caplog.text
+
+
+def test_a_different_playlist_by_the_second_read_keeps_the_first(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    def other_playlist_after_first_read(reads: int) -> None:
+        if reads == 1:
+            app.context_uri = "spotify:playlist:fakeotherplaylist"
+
+    app.after_state_read = other_playlist_after_first_read
+
+    session = start(client)
+
+    assert session.order[0] == NOW  # dealt for the playlist whose songs were read
+
+
 def test_the_playlist_playing_is_never_changed(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:
@@ -170,7 +238,7 @@ def test_spotify_answering_commands_with_a_non_json_reply_still_works(
 
     assert session.confirmed
     assert app.order == expected_order()
-    assert true_shuffle.stop(client, session)
+    assert true_shuffle.stop(client, session, sleep=lambda _: None)
 
 
 def test_shuffle_off_that_lands_after_the_play_is_sent_again(
@@ -330,12 +398,42 @@ def test_turning_it_off_goes_back_to_the_playlist_from_the_song_playing_now(
     now = app.current
     assert now is not None
 
-    assert true_shuffle.stop(client, session)
+    assert true_shuffle.stop(client, session, sleep=lambda _: None)
 
     assert app.context_uri == SOURCE
     assert app.shuffle is True  # back to how the user had it
     # With Spotify's shuffle back on, the fake plays the playlist back to front from there.
     assert app.order[app.position] == list(reversed(SONGS))[SONGS.index(now)]
+
+
+def test_turning_it_off_puts_shuffle_back_when_the_play_lands_last(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    # Live test run 4 (#161): the play landed after the shuffle and left it off.
+    session = start(client)
+    app.play_resets_shuffle = True
+
+    assert true_shuffle.stop(client, session, sleep=lambda _: None)
+
+    assert app.context_uri == SOURCE
+    assert app.shuffle is True
+    shuffles = [call for call in app.commands() if call.path.endswith("/shuffle")]
+    assert shuffles[-1].query["state"] == ["true"]
+    plays = [call for call in app.commands() if call.path.endswith("/play")]
+    assert plays[-1].body is not None and "context_uri" in plays[-1].body
+    assert len([call for call in plays if call.body and "context_uri" in call.body]) == 1
+
+
+def test_turning_it_off_with_shuffle_off_before_leaves_it_off(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    app.shuffle = False
+    session = start(client)
+
+    assert true_shuffle.stop(client, session, sleep=lambda _: None)
+
+    assert app.context_uri == SOURCE
+    assert app.shuffle is False
 
 
 def test_turning_it_off_after_moving_on_in_spotify_changes_nothing(
@@ -345,7 +443,7 @@ def test_turning_it_off_after_moving_on_in_spotify_changes_nothing(
     app.context_uri = "spotify:playlist:fakeotherplaylist"
     before = len(app.commands())
 
-    assert not true_shuffle.stop(client, session)
+    assert not true_shuffle.stop(client, session, sleep=lambda _: None)
 
     assert len(app.commands()) == before
 
@@ -356,7 +454,7 @@ def test_turning_it_off_while_paused_stays_paused(
     session = start(client)
     app.is_playing = False
 
-    true_shuffle.stop(client, session)
+    true_shuffle.stop(client, session, sleep=lambda _: None)
 
     assert app.context_uri == SOURCE
     assert app.is_playing is False
@@ -371,7 +469,7 @@ def test_the_log_has_counts_but_no_songs_or_playlists(
     caplog.set_level(logging.DEBUG)
 
     session = start(client)
-    true_shuffle.stop(client, session)
+    true_shuffle.stop(client, session, sleep=lambda _: None)
 
     assert "fakesong" not in caplog.text
     assert "fakeplaylist1" not in caplog.text

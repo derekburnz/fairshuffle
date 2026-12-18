@@ -15,10 +15,17 @@ Spotify doesn't document how many songs one play takes, so a longer playlist pla
 now plus a fair random sample of the rest, MAX_SONGS in all; ticking True Shuffle again deals a
 fresh sample.
 
+The player is read twice: once to find the playlist, then again after the playlist's songs are
+read, right before the order is dealt. Reading a long playlist takes a moment, and in the live
+test (#117, run 4) the song that was on had changed by then, so the order started on the wrong
+song from 0 s. The second read decides the song that carries on and the point in it.
+
 Spotify says "The order of execution is not guaranteed when you use this API with other Player
 API endpoints", so after "shuffle off, then play" the state is read back, and the commands are
 sent again (a few times, with short waits) until Spotify reports shuffle off and our first song
-on. Every step runs on a worker thread.
+on. Unticking does the same the other way: after "shuffle as it was, then play the playlist" the
+shuffle setting is sent again until Spotify reports it (#161). Every step runs on a worker
+thread.
 
 Song URIs, playlist IDs and device names are the user's data: counts only in the log.
 """
@@ -38,11 +45,12 @@ from fairshuffle.spotify.client import SpotifyClient
 from fairshuffle.spotify.errors import NotOwner, SpotifyError
 from fairshuffle.spotify.playlists import read_playlist_items
 
-# Provisional: Spotify doesn't document a limit and community reports differ, so the live test on
-# "Shuffle Test" (#117) sets the real value.
-MAX_SONGS = 500
+# Spotify doesn't document a limit. The live test on "Shuffle Test" (#117, run 4, 2026-12-18)
+# started and skipped lists of up to 1,000 songs in about 1 s each; 1,000 was the largest tried.
+MAX_SONGS = 1000
 CHECKS = 4  # reads of the player state after "shuffle off, then play"
 CHECK_WAITS = (0.5, 1.0, 2.0)  # seconds between them
+SAME_POINT_SLACK_MS = 3_000  # closer than this to where the song was counts as the same point
 
 log = logging.getLogger(__name__)
 
@@ -98,6 +106,7 @@ def start(
     playable = writable_uris(items)
     if not playable:
         raise NothingToPlay(ONLY_LOCAL)
+    state = _read_again(client, state)
     current = state.item.uri if state is not None and state.item is not None else None
     order = _deal(playable, current, rng)[:MAX_SONGS]
     keep_ms = state.progress_ms if state is not None and order[0] == current else None
@@ -112,10 +121,13 @@ def start(
         confirmed=False,
     )
     try:
-        confirmed = _play_and_confirm(client, session, keep_ms, sleep)
+        landed = _play_and_confirm(client, session, keep_ms, sleep)
     except SpotifyError:
         _put_shuffle_back(client, session)
         raise
+    confirmed = landed is not None
+    if landed is not None and keep_ms is not None:
+        _same_point(client, landed, keep_ms, device.id, sleep)
     if state is not None and not state.is_playing:
         player.pause(client, device.id)  # ticked while paused: ready to go, but not playing yet
     log.info(
@@ -136,7 +148,11 @@ def is_ours(state: player.PlaybackState | None, session: Session) -> bool:
     return state.item.uri in session.order
 
 
-def stop(client: SpotifyClient, session: Session) -> bool:
+def stop(
+    client: SpotifyClient,
+    session: Session,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
     """Go back to normal play: Spotify's shuffle as it was, and the source playlist carrying on
     from the song that is on now, at the same point. Returns False, and changes nothing, when
     the user has already moved on to something else in Spotify, since the toggle shouldn't take
@@ -157,10 +173,62 @@ def stop(client: SpotifyClient, session: Session) -> bool:
         position_ms=state.progress_ms if current in session.original else None,
         device_id=device_id,
     )
+    _shuffle_as_it_was(client, session, device_id, sleep)
     if not state.is_playing:
         player.pause(client, device_id)
     log.info("True shuffle off; back to the playlist")
     return True
+
+
+def _read_again(
+    client: SpotifyClient, first: player.PlaybackState | None
+) -> player.PlaybackState | None:
+    """The player read again, right before the order is dealt (#160). The newer read wins while
+    the same playlist is still on; if Spotify moved on to something else meanwhile, the first
+    read stands, since the playlist's songs were read for it. Logs both reads by what changed
+    only: no songs."""
+    second = player.playback_state(client)
+    if first is None or second is None or second.context_uri != first.context_uri:
+        log.info("Player read again before dealing: playlist changed or gone; first read kept")
+        return first
+    same = first.item is not None and second.item is not None and first.item.uri == second.item.uri
+    log.info(
+        "Player read again before dealing: same song %s, %s s then %s s in",
+        "yes" if same else "no",
+        _seconds(first.progress_ms),
+        _seconds(second.progress_ms),
+    )
+    return second
+
+
+def _seconds(progress_ms: int | None) -> str:
+    return "?" if progress_ms is None else f"{progress_ms / 1000:.0f}"
+
+
+def _shuffle_as_it_was(
+    client: SpotifyClient,
+    session: Session,
+    device_id: str | None,
+    sleep: Callable[[float], None],
+) -> None:
+    """After "shuffle as it was, then play the playlist", read back until Spotify agrees. The
+    play can land after the shuffle command and reset it (#161), so the shuffle is sent again;
+    the play is not, since the playlist is already on and sending it again would restart the
+    song."""
+    for check in range(CHECKS):
+        state = player.playback_state(client)
+        if state is not None and _playing_source(state, session):
+            if state.shuffle == session.shuffle_was_on:
+                return
+            player.set_shuffle(client, session.shuffle_was_on, device_id)
+        if check < CHECKS - 1:
+            sleep(CHECK_WAITS[min(check, len(CHECK_WAITS) - 1)])
+    log.warning("Spotify didn't confirm its shuffle setting after True Shuffle was turned off")
+
+
+def _playing_source(state: player.PlaybackState, session: Session) -> bool:
+    """Whether the playlist True Shuffle came from is the context playing."""
+    return state.context_uri == f"spotify:playlist:{session.source_id}"
 
 
 def _source_playlist(state: player.PlaybackState | None) -> str:
@@ -190,9 +258,10 @@ def _play_and_confirm(
     session: Session,
     position_ms: int | None,
     sleep: Callable[[float], None],
-) -> bool:
+) -> player.PlaybackState | None:
     """Shuffle off, play our song list (at position_ms into the first song, so the song on now
-    carries on where it was), then read back until Spotify agrees."""
+    carries on where it was), then read back until Spotify agrees. Returns the state that
+    agreed, or None if Spotify didn't in time."""
     device_id = session.device_id
     songs = list(session.order)
     player.set_shuffle(client, False, device_id)
@@ -200,7 +269,7 @@ def _play_and_confirm(
     for check in range(CHECKS):
         state = player.playback_state(client)
         if state is not None and _first_song_on(state, session):
-            return True
+            return state
         if check == CHECKS - 1:
             break
         sleep(CHECK_WAITS[min(check, len(CHECK_WAITS) - 1)])
@@ -210,7 +279,38 @@ def _play_and_confirm(
             player.set_shuffle(client, False, device_id)
         player.play(client, uris=songs, position_ms=position_ms, device_id=device_id)
     log.warning("Spotify didn't confirm the true shuffle order in time")
-    return False
+    return None
+
+
+def _same_point(
+    client: SpotifyClient,
+    landed: player.PlaybackState,
+    keep_ms: int,
+    device_id: str | None,
+    sleep: Callable[[float], None],
+) -> None:
+    """Spotify can start a song list at 0 s whatever position_ms said (live test run 5, #160),
+    so if the song that carried on is well short of where it was, jump back to that point, then
+    read back until Spotify reports it (run 6: the first read after the seek still said 0 s)."""
+    if _near(landed.progress_ms, keep_ms):
+        return
+    log.info(
+        "Spotify started the song at %s s, not %s s: seeking",
+        _seconds(landed.progress_ms),
+        _seconds(keep_ms),
+    )
+    player.seek(client, keep_ms, device_id)
+    for check in range(CHECKS):
+        state = player.playback_state(client)
+        if state is not None and _near(state.progress_ms, keep_ms):
+            return
+        if check < CHECKS - 1:
+            sleep(CHECK_WAITS[min(check, len(CHECK_WAITS) - 1)])
+    log.warning("Spotify didn't confirm the seek in time")
+
+
+def _near(progress_ms: int | None, keep_ms: int) -> bool:
+    return progress_ms is not None and progress_ms + SAME_POINT_SLACK_MS >= keep_ms
 
 
 def _put_shuffle_back(client: SpotifyClient, session: Session) -> None:

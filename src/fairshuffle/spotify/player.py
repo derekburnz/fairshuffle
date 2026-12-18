@@ -199,6 +199,14 @@ def pause(client: SpotifyClient, device_id: str | None = None) -> None:
     _command(client, "PUT", "/me/player/pause", params=_device_param(device_id))
 
 
+def seek(client: SpotifyClient, position_ms: int, device_id: str | None = None) -> None:
+    """Jump to position_ms into the song on now (PUT /me/player/seek)."""
+    if position_ms < 0:
+        raise ValueError("A position in a song can't be negative.")
+    params = {"position_ms": str(position_ms), **_device_param(device_id)}
+    _command(client, "PUT", "/me/player/seek", params=params)
+
+
 def next_track(client: SpotifyClient, device_id: str | None = None) -> None:
     _command(client, "POST", "/me/player/next", params=_device_param(device_id))
 

@@ -391,3 +391,20 @@ def test_a_command_spotify_accepts_with_an_odd_reply_still_succeeds(
 
     assert fake.shuffle is False
     assert fake.current is not None
+
+
+def test_seek_jumps_to_a_point_in_the_song(fake: FakePlayer, client: SpotifyClient) -> None:
+    fake.order, fake.position, fake.is_playing = ["spotify:track:fakesong1"], 0, True
+
+    player.seek(client, 61_000, "fake-device-1")
+
+    assert fake.progress_ms == 61_000
+    call = fake.commands()[-1]
+    assert call.method == "PUT" and call.path.endswith("/me/player/seek")
+    assert call.query == {"position_ms": ["61000"], "device_id": ["fake-device-1"]}
+
+
+def test_a_negative_seek_never_leaves_the_app(fake: FakePlayer, client: SpotifyClient) -> None:
+    with pytest.raises(ValueError, match="negative"):
+        player.seek(client, -1)
+    assert fake.commands() == []

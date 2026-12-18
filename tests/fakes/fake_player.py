@@ -9,8 +9,8 @@ playlist context reads the fake playlist's songs. It serves:
   repeat_state, context, item and progress_ms;
 - GET /me/player/devices: every device;
 - PUT /me/player/shuffle?state=true|false, PUT /me/player/play (context_uri with
-  offset.position, or uris, or no body to resume), PUT /me/player/pause, POST /me/player/next
-  and POST /me/player/previous: 204.
+  offset.position, or uris, or no body to resume), PUT /me/player/pause, PUT /me/player/seek,
+  POST /me/player/next and POST /me/player/previous: 204.
 
 Where the docs are silent, the fake copies what the API is known to send and says so: a command
 with no active device answers 404 NO_ACTIVE_DEVICE, a free account 403 PREMIUM_REQUIRED, a
@@ -73,6 +73,8 @@ class FakePlayer:
     # real Spotify did in the live test (#117): a 2xx whose body isn't a JSON object.
     command_reply: tuple[int, str] | None = None
     play_resets_shuffle: bool = False
+    # Live test run 5 (#160): a play of a song list started at 0 s whatever position_ms said.
+    uris_ignore_position: bool = False
     # How GET /me/player writes the context URI; {uri} is the URI played, {id} its last part.
     context_format: str = "{uri}"
     devices: list[FakeDevice] = field(default_factory=list)
@@ -84,7 +86,11 @@ class FakePlayer:
     position: int = 0
     progress_ms: int = 0
     calls: list[PlayerCall] = field(default_factory=list)
+    # Called after each GET /me/player is answered, with how many have been answered so far:
+    # a test can change the song between two reads, as Spotify did in the live test (#160).
+    after_state_read: Callable[[int], None] | None = None
     _pending_shuffle: bool | None = None
+    _state_reads: int = 0
 
     def __post_init__(self) -> None:
         for method in ("GET", "PUT", "POST"):
@@ -126,7 +132,11 @@ class FakePlayer:
         match = _PLAYER.fullmatch(f"{url.scheme}://{url.netloc}{url.path}")
         rest = (match["rest"] if match else None) or ""
         if method == "GET" and rest == "":
-            return self._state()
+            reply = self._state()
+            self._state_reads += 1
+            if self.after_state_read is not None:
+                self.after_state_read(self._state_reads)
+            return reply
         if method == "GET" and rest == "/devices":
             return _ok(200, {"devices": [_device_json(device) for device in self.devices]})
         if method == "GET":
@@ -176,6 +186,12 @@ class FakePlayer:
                 return _error(403, "Player command failed: Restriction violated", "UNKNOWN")
             self.is_playing = False
             return _done()
+        if method == "PUT" and rest == "/seek":
+            position = call.query.get("position_ms", [""])[0]
+            if not position.isdigit():
+                return _error(400, "Invalid position_ms")
+            self.progress_ms = int(position)
+            return _done()
         if method == "POST" and rest in ("/next", "/previous"):
             self._skip(1 if rest == "/next" else -1)
             return _done()
@@ -206,6 +222,8 @@ class FakePlayer:
             tracks = list(reversed(tracks))
         self.order, self.position = tracks, start
         position_ms = body.get("position_ms", 0)
+        if uris is not None and self.uris_ignore_position:
+            position_ms = 0
         self.progress_ms = position_ms if isinstance(position_ms, int) else 0
         self.is_playing = self.current is not None
         return _done()
