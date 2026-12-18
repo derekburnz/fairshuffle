@@ -567,3 +567,20 @@ def test_a_link_spotify_wont_open_says_so(
     picker.open_button.click()
 
     assert picker.status_label.text().startswith("Couldn't open Spotify")
+
+
+def test_every_button_shows_its_whole_label_with_open_in_spotify_on_show(
+    qtbot: QtBot, picker: PlaylistPicker, jobs: HeldJobs, runs: Runs
+) -> None:
+    picker.show()
+    picker.shuffle_button.click()
+    back_up()
+    jobs.release()
+    picker.resize(1, picker.height())  # as narrow as the user can drag it
+    qtbot.wait(10)
+
+    buttons = [picker.refresh_button, picker.open_button, picker.undo_button]
+    buttons.append(picker.shuffle_button)
+    assert not picker.open_button.isHidden()
+    for button in buttons:
+        assert button.width() >= button.sizeHint().width(), button.text()

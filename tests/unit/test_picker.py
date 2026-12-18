@@ -103,7 +103,7 @@ def test_the_summary_line_reads_naturally(count: int, text: str) -> None:
 
 def test_the_window_matches_the_d11_mockup(picker: PlaylistPicker) -> None:
     assert picker.windowTitle() == "FairShuffle"
-    assert (picker.width(), picker.height()) == (380, 520)
+    assert (picker.width(), picker.height()) == (440, 520)
     assert picker.account_label.text() == "Signed in as Fake User"
     assert picker.heading.text() == "Pick a playlist to shuffle"
     assert picker.search.placeholderText() == "Search playlists"

@@ -1,6 +1,7 @@
 """The playlist picker window (D11 B): search, the playlists you can edit, Shuffle and Undo.
 
-It opens from the tray and is about 380 by 520, like the D11 mockup in docs/screenshots/. Closing
+It opens from the tray at 440 by 520 (the D11 mockup's 380, widened in #48 so five buttons fit
+with their full labels) and can't be made narrower than its buttons need. Closing
 it only hides it, so it opens again where it was with the search and selection kept.
 
 Keyboard: the search box has focus when the window opens; typing filters the list, Down moves
@@ -59,7 +60,7 @@ from fairshuffle.ui.links import Opener, open_in_spotify
 from fairshuffle.ui.playlists import PlaylistController, PlaylistsState, PlaylistsStatus
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController
 
-WINDOW_SIZE = QSize(380, 520)
+WINDOW_SIZE = QSize(440, 520)
 ROW_HEIGHT = 40
 UNTITLED = "Untitled playlist"
 KEEP_DATE_ADDED = "&Keep date added (slower)"
@@ -242,7 +243,9 @@ class PlaylistPicker(QWidget):
         self._shown_playlists: tuple[Playlist, ...] = ()
         self.setWindowTitle("FairShuffle")
         self.resize(WINDOW_SIZE)
-        self.setMinimumSize(320, 360)
+        # Only the height has a fixed minimum: the width follows the layout, so a narrow window
+        # can never cut a button's label short (#48).
+        self.setMinimumHeight(360)
 
         # Labels would show text that looks like HTML as HTML; these only ever show plain text.
         self.account_label = QLabel()
