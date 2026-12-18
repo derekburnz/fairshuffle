@@ -1,0 +1,123 @@
+# Changelog
+
+Every release of FairShuffle, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/). Each version is one milestone of the [roadmap](docs/planning/ROADMAP.md); the reasons behind each choice are in [`docs/planning/DECISIONS.md`](docs/planning/DECISIONS.md).
+
+## [1.0.0] - 2026-12-18
+
+The first full release (M9, final project).
+
+### Added
+
+- A per-user installer, `FairShuffle-1.0.0-setup.exe`: no admin rights, installs into `%LOCALAPPDATA%\Programs\FairShuffle`, adds a Start menu shortcut (desktop shortcut optional) and an uninstaller in Settings > Apps. FairShuffle runs like any Windows app, with no command prompt window (D15, #163).
+- A first-run setup window that asks once for the Client ID of your own Spotify developer app, shows the Redirect URI to copy and starts the sign-in. "Set up FairShuffle..." in the tray menu and "Change Spotify app..." in Settings open it later (D17, #50).
+- The release workflow publishes the installer, the portable zip and their SHA-256 checksums for each version tag, a full release from 1.0.0 on (#51).
+- This changelog and a [privacy note](PRIVACY.md).
+
+### Changed
+
+- The README is now a guide for a new user: install, set up, shuffle and play.
+- A `.env` file is only needed by developers; it still wins over the setup window when present.
+
+## [0.9.0] - 2026-12-18
+
+Visual polish (M8).
+
+### Added
+
+- FairShuffle's own icon, a die showing five, that turns white or near-black to match the taskbar; windows follow Windows' light and dark mode (#43, #44).
+- A progress bar with the time left while a shuffle runs (#46).
+- A Settings window with "Start FairShuffle when I sign in to Windows", off by default (#45, #173).
+- An "Open in Spotify" button after a shuffle or Undo (#174).
+- Screenshots and a demo GIF drawn from the real windows with made-up data (#48).
+
+### Fixed
+
+- Every control has a name Narrator reads, Tab goes through each window in reading order, and results are announced (#47).
+- "Open in Spotify" was cut short in the 380-pixel picker; the picker now opens 440 wide and never narrower than its buttons (#48).
+
+## [0.7.0] - 2026-12-18
+
+Bug fixes and hardening (M7).
+
+### Fixed
+
+- When Spotify asks FairShuffle to slow down (429), it says how long to wait and sends nothing until then; a refused request (403) names the likely cause (#39, #40).
+- A playlist edited somewhere else mid-shuffle, a dropped connection or a PC going to sleep stops the run with every song still there and offers Undo (#37, #38).
+- The playlist is read fresh before a shuffle writes, not from the cache.
+- Keep-order's mid-run check scales with the playlist; playlists of 10,000 songs are tested (#41, #108).
+- A refused refresh token is deleted only while it is still the saved one.
+- The Undo question offers keep-order mode, and singular wording is right (#126, #127).
+
+### Security
+
+- A full log and leak review passed (#42).
+
+## [0.6.0] - 2026-12-18
+
+True Shuffle (M6).
+
+### Added
+
+- **True Shuffle**, a tick box in the tray menu: the playlist playing in the Spotify app carries on in a Fisher-Yates order, keeping the song and the point it is at, without changing the playlist or adding anything to your library. Unticking it puts Spotify's shuffle back. Checked against the real Spotify app on a test playlist (17 of 17 checks) (#110 to #117).
+- "Allow playback control..." for sign-ins made before the player's two extra permissions.
+
+## [0.5.0] - 2026-10-25
+
+Prototype (M5, pre-release).
+
+### Added
+
+- Shuffle, Undo and Cancel in the picker, the "Keep date added (slower)" box, questions before anything is lost and a notice when a shuffle is done.
+- FairShuffle.exe, built with PyInstaller as one folder, and a CI job that publishes it as a pre-release zip for each version tag (issues #32 to #35).
+
+## [0.4.0] - 2026-10-25
+
+True shuffle engine (M4).
+
+### Added
+
+- A Fisher-Yates shuffle using Windows' secure random source.
+- Two ways to write the new order: fast (replace in chunks of 100) and keep order (move one song at a time, so "date added" and local files stay).
+- A backup of the order before every shuffle, Undo, and a read-back check after every write.
+- A live test script, run against the real Spotify on a test playlist: 10 shuffles and an Undo, all verified (issues #24 to #31).
+
+## [0.3.0] - 2026-10-21
+
+See your playlists (M3).
+
+### Added
+
+- The playlist picker from the tray: every playlist you own or collaborate on, with item counts, search and Refresh (#18 to #23).
+- A playlist items cache keyed on Spotify's snapshot ID.
+
+## [0.2.0] - 2026-10-21
+
+Connect to Spotify (M2).
+
+### Added
+
+- Sign in to Spotify with Authorization Code and PKCE through a loopback listener on `127.0.0.1`; no client secret anywhere (#10 to #17).
+- The refresh token kept in Windows Credential Manager; the access token only in memory.
+- "Signed in as" in the tray menu, and Sign out.
+- The [Spotify setup guide](docs/spotify-setup.md).
+
+## [0.1.0] - 2026-10-20
+
+Creation (M1).
+
+### Added
+
+- The tray icon with About and Quit (#6).
+- One copy per Windows user (#7).
+- Rotating logs with tokens, codes, secrets and the home folder masked (#8).
+- CI on Windows (lint, type check, tests) and a secret scan on every pull request (#4).
+
+[1.0.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.0.0
+[0.9.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.9.0
+[0.7.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.7.0
+[0.6.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.6.0
+[0.5.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.5.0
+[0.4.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.4.0
+[0.3.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.3.0
+[0.2.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.2.0
+[0.1.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.1.0

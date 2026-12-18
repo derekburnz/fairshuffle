@@ -17,37 +17,24 @@ A Windows 11 tray app that gives your Spotify playlists a true Fisher-Yates shuf
 
 Spotify's shuffle is not a plain random shuffle, and people with large playlists notice the same songs coming up again and again. FairShuffle sidesteps it: every order of the playlist is equally likely. True Shuffle hands that order straight to the Spotify app, and Shuffle a playlist writes it into the playlist itself, so it works on every device you play from.
 
-## Status
+## Install
 
-Early development. Milestone M1 (v0.1.0) built the app's frame:
+You need Windows 10 or 11 (64-bit) and a Spotify account. The Spotify developer app you register in step 3 must belong to a Premium account, and True Shuffle needs Premium for whoever uses it.
 
-- An icon in the notification area (the hidden icons flyout behind `^` on the taskbar) with About and Quit.
-- One copy runs per Windows user. Launching it again points you at the icon that is already there.
-- Rotating log files in `%LOCALAPPDATA%\FairShuffle\logs`, with tokens, sign-in codes, known secret values and your home folder path masked before a line is written.
+1. Download `FairShuffle-<version>-setup.exe` from the [latest release](https://github.com/derekburnz/fairshuffle/releases/latest) and run it. It installs for your Windows account only: no admin rights, a Start menu shortcut (a desktop one if you tick it) and an uninstaller in Settings > Apps.
+2. FairShuffle isn't code signed yet, so Windows may show "Windows protected your PC". Pick **More info**, then **Run anyway**. Each download has a `.sha256` checksum file next to it if you want to check it (`Get-FileHash .\FairShuffle-<version>-setup.exe`).
+3. FairShuffle starts in the notification area (the hidden icons flyout behind `^` on the taskbar; drag the die icon onto the taskbar to keep it in view) and opens **Set up FairShuffle**. Spotify only answers apps it knows, so you register your own free developer app once, in about five minutes: the window opens the Spotify Developer Dashboard, shows the Redirect URI to copy and takes the Client ID. The [setup guide](docs/spotify-setup.md) walks through every field.
+4. Press **Save**. Your browser opens Spotify's sign-in page; approve FairShuffle and close the tab when it says you're done.
 
-Milestone M2 (v0.2.0) adds signing in to Spotify from the tray menu, which shows "Signed in as" with your Spotify name. You register your own Spotify app first ([setup guide](docs/spotify-setup.md)); after that, Sign in opens your browser once and FairShuffle stays signed in across restarts until you pick Sign out or the six-month sign-in runs out.
+![The Set up FairShuffle window: three steps, the Redirect URI with Copy, and a box for the Client ID](docs/screenshots/setup-window.png)
 
-Milestone M3 (v0.3.0) adds the playlist picker. Left-click the tray icon, or pick **Shuffle a playlist…** in its menu, and a small window lists every playlist you own or collaborate on, with item counts, a search box and Refresh ([screenshot](docs/screenshots/picker-window.png)). Playlists you only follow are left out, because Spotify only lets their owner and collaborators reorder them.
+Prefer not to install? The release also has a portable zip: unzip it anywhere you can write to and run `FairShuffle.exe`. To start FairShuffle each time you sign in to Windows, tick it in **Settings**. To remove it, uninstall it from Settings > Apps; see the [privacy note](PRIVACY.md) for the few files it leaves behind and how to remove them.
 
-Milestone M4 (v0.4.0) adds the shuffle engine: a Fisher-Yates shuffle with Windows' secure random source, a backup of the order before every shuffle, two ways to write the new order (fast, which rewrites the list in about 2 seconds, or keep order, which moves one song at a time so "date added" and local files survive) and a read-back check plus Undo. It was checked against the real Spotify on a test playlist: 10 shuffles and an Undo, all verified.
-
-Milestone M5 (v0.5.0) makes it usable from the tray: Shuffle, Undo and Cancel in the picker, a "Keep date added (slower)" box, questions before anything is lost and a notice when the shuffle is done ([screenshot](docs/screenshots/picker-shuffle.png)). It also adds a FairShuffle.exe build, published as a pre-release zip.
-
-Milestone M6 (v0.6.0) adds **True Shuffle**, a tick box in the tray menu. It turns Spotify's shuffle off and plays the playlist you have on in a Fisher-Yates order, keeping the song that is playing at the same point, without changing the playlist or adding anything to your library. It was checked against the real Spotify app on a test playlist: all 17 checks passed, with song lists of up to 1,000 songs.
-
-Milestone M7 (v0.7.0) hardens it. When Spotify asks FairShuffle to slow down for a while, or the app's request quota is used up, it says how long to wait and sends nothing until then; a refused request names the likely cause. A playlist edited somewhere else mid-shuffle, a dropped connection or a PC going to sleep stops the run with every song still there and offers Undo. Playlists of 10,000 songs are tested, and a full log and leak review passed.
-
-Milestone M8 (v0.9.0) polishes it. FairShuffle has its own icon, a die that turns white or near-black to match the taskbar, and its windows follow Windows' light and dark mode. The picker shows a progress bar with the time left, and an **Open in Spotify** button once a shuffle is done. A new **Settings** window holds "Keep date added" and **Start FairShuffle when I sign in to Windows** (off by default). Every control has a name Narrator reads, and results are announced ([screenshots](docs/screenshots/)).
-
-The [roadmap](docs/planning/ROADMAP.md) lists every milestone and issue.
+| The picker during a shuffle | Settings | The tray menu |
+|---|---|---|
+| ![The picker shuffling Road Trip, 31 of 59 steps, about 10 seconds left](docs/screenshots/picker-progress.png) | ![The Settings window with Start with Windows and Keep date added](docs/screenshots/settings-window.png) | ![The tray menu: Sign out, Shuffle a playlist, Settings, About and Quit](docs/screenshots/tray-menu.png) |
 
 ## Using FairShuffle
-
-### Before the first run
-
-1. **Register your own Spotify app** (about five minutes, once). FairShuffle signs in with Authorization Code and PKCE, so there is no client secret, but Spotify still needs a Client ID that names your copy of the app. The [setup guide](docs/spotify-setup.md) walks through it. You need Spotify Premium on the account that owns the app.
-2. **Put the Client ID in a `.env` file.** Running from source, that is `.env` in the project folder. Running the built FairShuffle.exe, copy the same `.env` next to `FairShuffle.exe`. Never share that file.
-3. **Start FairShuffle**: `uv run python -m fairshuffle` from source (see [Developer setup](#developer-setup)), or double-click `FairShuffle.exe`. Nothing opens; an icon appears in the hidden icons flyout behind `^` on the taskbar. Drag it onto the taskbar if you want it always visible.
 
 ### Sign in
 
@@ -91,12 +78,13 @@ Pick **Settings…** in the tray menu. **Start FairShuffle when I sign in to Win
 
 ### If something goes wrong
 
-- **"Spotify app not set up yet"**: the Client ID is missing; check step 2 above.
-- **The sign-in page says the redirect URI is invalid**: the Redirect URI in the Spotify dashboard and in `.env` must both be exactly `http://127.0.0.1:8888/callback`.
+- **"Not connected to a Spotify app yet"**: no Client ID is saved; pick **Set up FairShuffle…** in the tray menu.
+- **The sign-in page says the redirect URI is invalid**: the Redirect URI in your Spotify app must be exactly the one the setup window shows, `http://127.0.0.1:8888/callback`.
+- **The sign-in page complains about the client**: the Client ID is wrong; enter it again with **Change Spotify app…** in Settings.
 - **True Shuffle says "Open the Spotify app…"**: Spotify only takes commands for a device that is active, so open Spotify and press play first.
 - **True Shuffle says "Play one of your playlists in Spotify first"**: it works on the playlist that is playing now, not on albums, Liked Songs or podcasts.
 - **True Shuffle says Premium is needed**: playback control is a Premium feature of Spotify's Web API, for every user.
-- **Windows blocks FairShuffle.exe**: the prototype isn't code signed yet, so Smart App Control or SmartScreen may stop it. Running from source works in the meantime.
+- **Windows blocks FairShuffle**: it isn't code signed yet (D16), so SmartScreen asks first (**More info**, **Run anyway**). Smart App Control can block unsigned apps outright; building it yourself (see [Building FairShuffle.exe](#building-fairshuffleexe)) works then.
 - **Anything else**: the log is in `%LOCALAPPDATA%\FairShuffle\logs\fairshuffle.log`. Tokens, codes and your home folder are masked before anything is written there.
 
 [`docs/architecture.md`](docs/architecture.md) describes the parts and the sign-in, shuffle and True Shuffle flows.
@@ -136,7 +124,7 @@ If you use Claude Code with this repo, its `pyright-lsp` plugin needs pyright in
 uv tool install "pyright[nodejs]==1.1.414"
 ```
 
-From M2 on, the app reads your Spotify Client ID from a `.env` file. [`docs/spotify-setup.md`](docs/spotify-setup.md) walks through registering your own Spotify developer app and filling in `.env`. `.env` is gitignored; never commit it.
+From source, a `.env` file with your Spotify Client ID wins over the setup window (which works from source too). [`docs/spotify-setup.md`](docs/spotify-setup.md) walks through registering your own Spotify developer app and filling in `.env`. `.env` is gitignored; never commit it.
 
 To try the shuffle against the real Spotify before the picker has its buttons, `scripts/live_shuffle_test.py` works on one playlist only: the one you own named exactly "Shuffle Test". Make one with about 30 songs, sign in from the tray, then quit FairShuffle so the script has the saved sign-in to itself (it refuses to start while the tray app runs, and it takes at most 100 songs):
 
@@ -159,9 +147,13 @@ uv run --group build python scripts/build_exe.py --installer  # also dist\FairSh
 
 The installer (D15 C) needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`) and follows `packaging/fairshuffle.iss`: a per-user install with no admin prompt into `%LOCALAPPDATA%\Programs\FairShuffle`, a Start menu shortcut (and a desktop one if ticked) and an uninstaller in Settings > Apps.
 
-The build reads `packaging/fairshuffle.spec`, takes about a minute and starts from a clean folder each time. To run the built app, copy your `.env` into `dist\FairShuffle` next to `FairShuffle.exe` (P5-4); each build clears the folder, so copy it again after rebuilding. The folder and the zip never contain your `.env`: the build stops if it finds one. Keep the folder somewhere only you can write to, such as under your user profile, because anyone who can change that `.env` can point the app at another Spotify app. The .exe isn't code signed yet (D16), so Smart App Control or SmartScreen may block it.
+The build reads `packaging/fairshuffle.spec`, takes about a minute and starts from a clean folder each time. The built app asks for the Client ID in its setup window, or reads a `.env` you copy next to `FairShuffle.exe` (P5-4). The folder, the zip and the installer never contain a `.env`: the build stops if it finds one. Keep a portable folder somewhere only you can write to, such as under your user profile, because anyone who can change a `.env` there can point the app at another Spotify app. The .exe isn't code signed yet (D16), so Smart App Control or SmartScreen may block it.
 
 CI builds the same folder, zip and installer on Windows (`.github/workflows/release.yml`) whenever a pull request touches the build, and smoke tests them: the .exe starts, and the installer installs silently for the current user, puts the Start menu shortcut in place and uninstalls cleanly. When a `v*` tag is pushed (Derek's call), it checks the tag matches the app version, then publishes the installer, the zip and their SHA-256 checksums: a pre-release for 0.x versions and a full release from 1.0.0, with the notes from `docs/releases/<tag>.md` when there is one, or adds them to a release already written for that tag.
+
+## Releases and privacy
+
+Every version, from the tray icon in v0.1.0 to the installer in v1.0.0, is in the [changelog](CHANGELOG.md), one milestone of the [roadmap](docs/planning/ROADMAP.md) each. FairShuffle talks only to Spotify, keeps your sign-in in Windows Credential Manager and sends nothing anywhere else; the [privacy note](PRIVACY.md) lists exactly what it sends and keeps.
 
 ## How this project is run
 
