@@ -1,0 +1,187 @@
+# Builds FairShuffle.exe with PyInstaller (D25) on Windows, wraps it in the per-user installer
+# (Inno Setup, D15 C, #163) and the portable zip and, for a version tag, publishes both as a GitHub
+# release (#34, #51): a pre-release for 0.x versions and a full release from 1.0.0. Pushing a tag
+# is Derek's call (Rule 3, delegated through v1.0.0 by P6-11); this only reacts.
+# On a pull request that touches the build, it builds and smoke tests without publishing, so a
+# broken build shows up before a tag does. The smoke test installs, starts and uninstalls the app.
+# Actions are pinned to full commit SHAs like ci.yml (P0-10), checked 2026-10-25:
+# actions/checkout v7.0.1, astral-sh/setup-uv v10.4.2, actions/upload-artifact v7.0.2,
+# actions/download-artifact v8.0.2. Dependabot proposes updates; the comment after each SHA
+# names its tag.
+name: Release build
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "scripts/build_exe.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+# Least privilege (P0-16): only the publish job may write, and only to releases and tags.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false  # never cut off a publish halfway
+
+jobs:
+  build:
+    name: build FairShuffle.exe and installer (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false  # no token copy left in .git/config (P0-17)
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+          # A release always builds from a cold cache, so nothing cached earlier can reach it.
+          enable-cache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+      - name: Install dependencies and PyInstaller from the lockfile
+        run: uv sync --locked --group build
+
+      - name: Read the app version
+        id: version
+        shell: pwsh
+        run: |
+          $version = uv run --group build python -c "import fairshuffle; print(fairshuffle.__version__)"
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: A tag must match the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ($env:TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') {
+            Write-Error "Tag $env:TAG isn't a version tag like v1.0.0"
+            exit 1
+          }
+          if ($env:TAG -ne "v$env:VERSION") {
+            Write-Error "Tag $env:TAG doesn't match the app version $env:VERSION in src/fairshuffle/__init__.py"
+            exit 1
+          }
+
+      - name: Find Inno Setup 6
+        shell: pwsh
+        run: |
+          # GitHub's Windows images ship Inno Setup 6. Nothing is downloaded in its place: an
+          # unpinned install would be an unchecked way into the job that builds the release.
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { Write-Error "Inno Setup 6 isn't on this runner image"; exit 1 }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+          "Inno Setup $((Get-Item $iscc).VersionInfo.ProductVersion)"
+
+      - name: Build, zip and make the installer
+        run: uv run --group build python scripts/build_exe.py --zip --installer
+
+      - name: Smoke test the exe
+        shell: pwsh
+        run: |
+          # A windowed exe has no console, so --version prints nothing; its exit code shows the
+          # bundled Python and FairShuffle's entry point start.
+          $run = Start-Process -FilePath dist\FairShuffle\FairShuffle.exe -ArgumentList "--version" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { Write-Error "FairShuffle.exe --version exited with $($run.ExitCode)"; exit 1 }
+
+      - name: Smoke test the installer (install, start, uninstall)
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Per user and silent: no admin rights, no wizard. The app must land in the user's
+          # Programs folder with a Start menu shortcut, start windowed and uninstall cleanly.
+          $setup = "dist\FairShuffle-$env:VERSION-setup.exe"
+          $run = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { Write-Error "Setup exited with $($run.ExitCode)"; exit 1 }
+          $app = "$env:LOCALAPPDATA\Programs\FairShuffle"
+          $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\FairShuffle.lnk"
+          if (-not (Test-Path "$app\FairShuffle.exe")) { Write-Error "FairShuffle.exe wasn't installed"; exit 1 }
+          if (-not (Test-Path $shortcut)) { Write-Error "No Start menu shortcut"; exit 1 }
+          if (Test-Path "$app\.env*") { Write-Error "A .env file was installed"; exit 1 }
+          $check = Start-Process -FilePath "$app\FairShuffle.exe" -ArgumentList "--version" -Wait -PassThru
+          if ($check.ExitCode -ne 0) { Write-Error "Installed FairShuffle.exe --version exited with $($check.ExitCode)"; exit 1 }
+          $remove = Start-Process -FilePath "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($remove.ExitCode -ne 0) { Write-Error "Uninstall exited with $($remove.ExitCode)"; exit 1 }
+          Start-Sleep -Seconds 3  # the uninstaller removes its own copy after it exits
+          if (Test-Path "$app\FairShuffle.exe") { Write-Error "Uninstall left FairShuffle.exe"; exit 1 }
+          if (Test-Path $shortcut) { Write-Error "Uninstall left the Start menu shortcut"; exit 1 }
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dist\*.zip, dist\*-setup.exe | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)" | Out-File -Encoding ascii -NoNewline "$($_.FullName).sha256"
+          }
+
+      - name: Keep the zip for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fairshuffle-windows
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # create the release and attach the zip
+    steps:
+      - name: Fetch the zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fairshuffle-windows
+          path: dist
+
+      - name: Check out the release notes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/releases
+          path: repo
+
+      - name: Create the release, or add the files to one Derek already wrote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          files=(dist/*.zip dist/*-setup.exe dist/*.sha256)
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+            exit 0
+          fi
+          # 0.x versions are pre-releases; 1.0.0 and later are full releases (SemVer).
+          kind=(--prerelease)
+          case "$VERSION" in 0.*|*-*) ;; *) kind=(--latest) ;; esac
+          notes="repo/docs/releases/$TAG.md"
+          if [ -f "$notes" ]; then
+            gh release create "$TAG" "${files[@]}" --verify-tag "${kind[@]}" \
+              --title "FairShuffle $TAG" --notes-file "$notes"
+          else
+            gh release create "$TAG" "${files[@]}" --verify-tag "${kind[@]}" \
+              --title "FairShuffle $TAG" \
+              --notes "FairShuffle for Windows 11. Run FairShuffle-$VERSION-setup.exe to install it for your account (no admin rights; Start menu shortcut), or unzip the portable folder. Neither is code signed yet, so Windows may show \"Windows protected your PC\": pick More info, then Run anyway. The .sha256 files hold the checksums."
+          fi

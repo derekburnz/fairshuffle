@@ -154,11 +154,14 @@ PyInstaller (D25) bundles Python, Qt and the app into one folder that runs witho
 ```powershell
 uv run --group build python scripts/build_exe.py         # makes dist\FairShuffle\FairShuffle.exe
 uv run --group build python scripts/build_exe.py --zip   # also dist\FairShuffle-<version>-windows-x64.zip
+uv run --group build python scripts/build_exe.py --installer  # also dist\FairShuffle-<version>-setup.exe
 ```
+
+The installer (D15 C) needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`) and follows `packaging/fairshuffle.iss`: a per-user install with no admin prompt into `%LOCALAPPDATA%\Programs\FairShuffle`, a Start menu shortcut (and a desktop one if ticked) and an uninstaller in Settings > Apps.
 
 The build reads `packaging/fairshuffle.spec`, takes about a minute and starts from a clean folder each time. To run the built app, copy your `.env` into `dist\FairShuffle` next to `FairShuffle.exe` (P5-4); each build clears the folder, so copy it again after rebuilding. The folder and the zip never contain your `.env`: the build stops if it finds one. Keep the folder somewhere only you can write to, such as under your user profile, because anyone who can change that `.env` can point the app at another Spotify app. The .exe isn't code signed yet (D16), so Smart App Control or SmartScreen may block it.
 
-CI builds the same folder on Windows (`.github/workflows/prerelease.yml`) whenever a pull request touches the build, and smoke tests the .exe. When a `v*` tag is pushed (Derek's call), it checks the tag matches the app version, then publishes the zip and its SHA-256 checksum as a GitHub pre-release, or adds them to a release already written for that tag.
+CI builds the same folder, zip and installer on Windows (`.github/workflows/release.yml`) whenever a pull request touches the build, and smoke tests them: the .exe starts, and the installer installs silently for the current user, puts the Start menu shortcut in place and uninstalls cleanly. When a `v*` tag is pushed (Derek's call), it checks the tag matches the app version, then publishes the installer, the zip and their SHA-256 checksums: a pre-release for 0.x versions and a full release from 1.0.0, with the notes from `docs/releases/<tag>.md` when there is one, or adds them to a release already written for that tag.
 
 ## How this project is run
 
