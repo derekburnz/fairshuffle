@@ -336,10 +336,16 @@ def _move(
 def _read_steady(
     client: SpotifyClient, cache: PlaylistItemsCache, playlist_id: str, options: Options
 ) -> tuple[str, tuple[PlaylistItem, ...]]:
-    """The playlist's snapshot_id and items, checked unchanged across the read."""
+    """The playlist's snapshot_id and items, checked unchanged across the read.
+
+    The items come straight from Spotify, never from the cache (#109): a snapshot_id read can
+    lag a write (live test #102), so a matching one doesn't prove the stored list is current,
+    and the plan and the backup must be built from what is there now. The fresh read refills
+    the cache, so the picker's display stays as it was."""
     for attempt in range(READ_TRIES):
         if attempt:
             options.sleep(SETTLE_SECONDS)
+        cache.forget(playlist_id)
         before = _snapshot(client, playlist_id)
         playlist = Playlist(
             id=playlist_id,

@@ -14,7 +14,7 @@ from collections.abc import Iterator
 
 import pytest
 import responses
-from fakes.fake_spotify import Call, FakeSpotify
+from fakes.fake_spotify import Call, Entry, FakeSpotify
 
 from fairshuffle.auth.oauth import SpotifyAuth, Tokens
 from fairshuffle.config import load_settings
@@ -23,6 +23,7 @@ from fairshuffle.shuffle.runner import Mode, Options, Result, shuffle_playlist, 
 from fairshuffle.spotify.cache import PlaylistItemsCache
 from fairshuffle.spotify.client import SpotifyClient, new_session
 from fairshuffle.spotify.errors import SpotifyUnavailable
+from fairshuffle.spotify.models import Playlist
 from fairshuffle.spotify.ratelimit import RetryPolicy
 from fairshuffle.storage import backups
 
@@ -786,3 +787,30 @@ def test_fast_undo_says_what_it_could_not_put_back(
     assert outcome.result is Result.DONE
     assert playlist.uris == songs(5)
     assert outcome.message == "1 local file or song Spotify no longer has couldn't be put back."
+
+
+def test_the_plan_and_backup_come_from_spotify_not_a_stale_cache(
+    fake: FakeSpotify, client: SpotifyClient, cache: PlaylistItemsCache
+) -> None:
+    # #109: the cache holds an older list under the snapshot_id Spotify still reports.
+    playlist = fake.add_playlist("fakelist", songs(10))
+    cached = Playlist(
+        id="fakelist",
+        name="",
+        owner_id="",
+        collaborative=False,
+        snapshot_id=playlist.snapshot_id,
+        item_count=None,
+    )
+    cache.items(client, cached)
+    newer = [*songs(10), "spotify:track:fakeaddedlater"]
+    playlist.entries = [Entry(uri, "2026-12-18T00:00:00Z") for uri in newer]  # same snapshot_id
+
+    outcome = shuffle_playlist(client, cache, "fakelist", Mode.FAST, quick())
+
+    assert outcome.result is Result.DONE
+    backup = backups.newest("fakelist")
+    assert backup is not None
+    assert [item.uri for item in backup.items] == newer
+    assert sorted(uri for uri in playlist.uris if uri) == sorted(newer)
+    assert [item.uri for item in cache.items(client, cached)] == playlist.uris  # refilled
