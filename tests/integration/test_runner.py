@@ -814,3 +814,93 @@ def test_the_plan_and_backup_come_from_spotify_not_a_stale_cache(
     assert [item.uri for item in backup.items] == newer
     assert sorted(uri for uri in playlist.uris if uri) == sorted(newer)
     assert [item.uri for item in cache.items(client, cached)] == playlist.uris  # refilled
+
+
+# An edit mid-run (#37), a dropped connection or a PC asleep mid-run (#38) -----------------------
+
+
+@pytest.mark.parametrize("undo_mode", [Mode.FAST, Mode.KEEP_ORDER])
+def test_an_edit_mid_shuffle_stops_and_undo_puts_the_old_order_back(
+    fake: FakeSpotify, client: SpotifyClient, cache: PlaylistItemsCache, undo_mode: Mode
+) -> None:
+    playlist = fake.add_playlist("fakelist", songs(40))
+    moved = [False]
+
+    def move_one_mid_run(call: Call) -> None:
+        if call.method == "PUT" and len(fake.writes()) == 7 and not moved[0]:
+            moved[0] = True
+            fake.edit("fakelist", [*playlist.uris[1:], playlist.uris[0]])
+
+    fake.before_request = move_one_mid_run
+    outcome = shuffle_playlist(client, cache, "fakelist", Mode.KEEP_ORDER, quick(check_every=5))
+    assert (outcome.result, outcome.changed) == (Result.CHANGED_ELSEWHERE, True)
+    assert len(fake.writes()) == 10  # stopped at the next check
+
+    undone = undo_last_shuffle(client, cache, "fakelist", undo_mode, quick())
+
+    assert undone.result is Result.DONE
+    assert playlist.uris == songs(40)
+
+
+def test_a_song_added_mid_shuffle_is_caught_and_undo_asks_before_removing_it(
+    fake: FakeSpotify, client: SpotifyClient, cache: PlaylistItemsCache
+) -> None:
+    playlist = fake.add_playlist("fakelist", songs(40))
+
+    def add_one_mid_run(call: Call) -> None:
+        if call.method == "PUT" and len(fake.writes()) == 3:
+            fake.edit("fakelist", [*playlist.uris, "spotify:track:new"])
+
+    fake.before_request = add_one_mid_run
+    outcome = shuffle_playlist(client, cache, "fakelist", Mode.KEEP_ORDER, quick(check_every=5))
+    assert outcome.result is Result.CHANGED_ELSEWHERE
+    fake.before_request = None
+
+    asked = undo_last_shuffle(client, cache, "fakelist", Mode.FAST, quick())
+    assert (asked.result, asked.losses) == (Result.NEEDS_CONFIRM, 1)
+    undone = undo_last_shuffle(client, cache, "fakelist", Mode.FAST, quick(allowed_losses=1))
+
+    assert undone.result is Result.DONE
+    assert playlist.uris == songs(40)
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_a_connection_cut_at_move_100_of_300_is_put_right_by_undo(
+    fake: FakeSpotify, client: SpotifyClient, cache: PlaylistItemsCache, applied: bool
+) -> None:
+    # A Wi-Fi drop or a PC going to sleep looks the same to FairShuffle: the request fails
+    # mid-flight and nobody can say whether Spotify applied it.
+    playlist = fake.add_playlist("fakelist", songs(300))
+
+    def cut_at_move_100(call: Call) -> None:
+        if call.method == "PUT" and len(fake.writes()) == 100 and not fake.faults:
+            fake.fail_next(None, applied=applied, method="PUT")
+
+    fake.before_request = cut_at_move_100
+    outcome = shuffle_playlist(client, cache, "fakelist", Mode.KEEP_ORDER, quick())
+    fake.before_request = None
+    assert (outcome.result, outcome.changed) == (Result.FAILED, True)
+    assert "Undo" in outcome.message
+    assert Counter(playlist.uris) == Counter(songs(300))  # partly shuffled, nothing lost
+    assert len(fake.writes()) == 100  # never sent twice
+
+    undone = undo_last_shuffle(client, cache, "fakelist", Mode.KEEP_ORDER, quick())
+
+    assert undone.result is Result.DONE
+    assert playlist.uris == songs(300)
+
+
+def test_a_connection_cut_between_fast_writes_is_put_right_by_undo(
+    fake: FakeSpotify, client: SpotifyClient, cache: PlaylistItemsCache
+) -> None:
+    playlist = fake.add_playlist("fakelist", songs(300))
+    fake.fail_next(None, applied=False, method="POST")  # the second write never lands
+
+    outcome = shuffle_playlist(client, cache, "fakelist", Mode.FAST, quick())
+    assert (outcome.result, outcome.changed) == (Result.FAILED, True)
+    assert len(playlist.uris) == 100  # left short until Undo
+
+    undone = undo_last_shuffle(client, cache, "fakelist", Mode.FAST, quick())
+
+    assert undone.result is Result.DONE
+    assert playlist.uris == songs(300)
