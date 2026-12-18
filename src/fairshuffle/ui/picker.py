@@ -293,6 +293,7 @@ class PlaylistPicker(QWidget):
         self.keep_date_added.setToolTip(KEEP_DATE_ADDED_TIP)
         self.keep_date_added.setChecked(shuffles.keep_date_added)
         self.keep_date_added.toggled.connect(shuffles.set_keep_date_added)
+        shuffles.keep_date_added_changed.connect(self.keep_date_added.setChecked)
 
         self.refresh_button = QPushButton("&Refresh")
         self.refresh_button.clicked.connect(playlists.refresh)

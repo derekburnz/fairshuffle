@@ -9,11 +9,13 @@ from PySide6.QtGui import QAction, QCursor, QGuiApplication
 from PySide6.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
 
 from fairshuffle.shuffle.runner import Result
+from fairshuffle.storage.startup import StartWithWindows
 from fairshuffle.ui.about import build_about_box
 from fairshuffle.ui.account import AccountController, AccountState, AccountStatus
 from fairshuffle.ui.icons import taskbar_is_light, tray_icon
 from fairshuffle.ui.picker import UNTITLED, PlaylistPicker, quoted
 from fairshuffle.ui.playlists import PlaylistController
+from fairshuffle.ui.settings_window import SettingsWindow
 from fairshuffle.ui.shuffle import Action, Finished, ShuffleController
 from fairshuffle.ui.true_shuffle import ToggleState, ToggleStatus, TrueShuffleController
 
@@ -84,8 +86,11 @@ class TrayIcon(QSystemTrayIcon):
         true_shuffle: TrueShuffleController | None = None,
         parent: QObject | None = None,
         taskbar_light: Callable[[], bool] = taskbar_is_light,
+        startup: StartWithWindows | None = None,
     ) -> None:
         super().__init__(parent)
+        self._startup = startup
+        self._settings_window: SettingsWindow | None = None
         # The glyph follows the taskbar: white on a dark one, near-black on a light one (#44).
         # Windows sends no signal Qt hears for the taskbar alone, so a cheap registry read every
         # two seconds catches a change, and Qt's colour scheme signal catches most at once.
@@ -144,6 +149,11 @@ class TrayIcon(QSystemTrayIcon):
                 self.menu.addSeparator()
             account.status_changed.connect(self.show_account_status)
             self.show_account_status(account.status)
+        # Settings holds the keep-order choice, so it is there whenever shuffling is (#45).
+        self.settings_action = QAction("S&ettings\u2026", self.menu)
+        self.settings_action.triggered.connect(self.show_settings)
+        if shuffles is not None:
+            self.menu.addAction(self.settings_action)
         self.about_action = QAction("&About FairShuffle", self.menu)
         self.about_action.triggered.connect(self.show_about)
         self.quit_action = QAction("&Quit", self.menu)
@@ -169,6 +179,20 @@ class TrayIcon(QSystemTrayIcon):
         self._about_box = build_about_box()
         self._about_box.finished.connect(self._forget_about_box)
         self._about_box.open()
+
+    @property
+    def settings_window(self) -> SettingsWindow | None:
+        """The Settings window once it has been opened, otherwise None."""
+        return self._settings_window
+
+    def show_settings(self) -> None:
+        """Open the Settings window, or bring it forward if it is open already."""
+        if self._shuffles is None:  # pragma: no cover
+            return  # the item is only in the menu with a ShuffleController
+        if self._settings_window is None:
+            startup = self._startup if self._startup is not None else StartWithWindows()
+            self._settings_window = SettingsWindow(self._shuffles, startup)
+        self._settings_window.open()
 
     @property
     def picker(self) -> PlaylistPicker | None:
