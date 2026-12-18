@@ -151,6 +151,16 @@ def live_check(
     def song(state: player.PlaybackState | None) -> str | None:
         return state.item.uri if state is not None and state.item is not None else None
 
+    def settled(state: player.PlaybackState) -> player.PlaybackState:
+        for _ in range(POLLS):
+            sleep(SETTLE / 2)
+            again = player.playback_state(client)
+            if again is not None and song(again) == song(state):
+                return again
+            if again is not None:
+                state = again
+        return state
+
     try:
         emit(f'1. Spotify plays "{TEST_PLAYLIST}" ({len(songs)} songs) with its own shuffle on')
         player.set_shuffle(client, True, device.id)
@@ -173,6 +183,9 @@ def live_check(
             )
             raise Stop("Spotify didn't start the test playlist with shuffle on (see above).")
         report.check("Spotify is playing the test playlist, shuffle on", True)
+        # Run 4 (#160): the first read after the play can still show the song from before it,
+        # so wait until two reads in a row agree on the song before taking it as the one on.
+        state = settled(state)
         on_before, at_before = song(state), state.progress_ms or 0
         report.note(f"Song on: {song_picture(client, songs=songs)}")
 
@@ -263,6 +276,10 @@ def live_check(
         emit("7. The largest song list one play takes")
         largest = 0
         rng = Random()  # noqa: S311  # a test order, not a secret
+        # Run 5: steps 4 and 5 leave Spotify's shuffle on, and a shuffle-off that lands after the
+        # play starts the list on Spotify's pick. Turn it off and wait for it before probing.
+        player.set_shuffle(client, False, device.id)
+        state_when(lambda s: not s.shuffle)
         for size in probe_sizes:
             order = shuffled(songs, rng)
             uris = [order[index % len(order)] for index in range(size)]
