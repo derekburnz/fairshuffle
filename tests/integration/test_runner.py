@@ -6,6 +6,7 @@ fake. Pacing sleeps are skipped.
 
 from __future__ import annotations
 
+import logging
 import random
 import threading
 from collections import Counter
@@ -682,6 +683,64 @@ def test_fast_undo_asks_before_dropping_local_files_kept_by_keep_order(
     outcome = undo_last_shuffle(client, cache, "fakelist", Mode.FAST, quick())
 
     assert (outcome.result, outcome.losses) == (Result.NEEDS_CONFIRM, 1)
+    assert outcome.message.startswith("Undo in fast mode would remove 1 song that is in the")
+    assert "Keep-order mode keeps local files" in outcome.message
+
+
+def test_keep_order_undo_puts_the_order_back_with_the_local_file(
+    fake: FakeSpotify, client: SpotifyClient, cache: PlaylistItemsCache
+) -> None:
+    # #126: the way out the Undo question now offers.
+    playlist = fake.add_playlist("fakelist", [*songs(5), LOCAL], local=frozenset({5}))
+    shuffle_playlist(client, cache, "fakelist", Mode.KEEP_ORDER, quick())
+
+    outcome = undo_last_shuffle(client, cache, "fakelist", Mode.KEEP_ORDER, quick())
+
+    assert outcome.result is Result.DONE
+    assert playlist.uris == [*songs(5), LOCAL]
+
+
+@pytest.mark.parametrize(
+    ("count", "text"),
+    [
+        (
+            1,
+            "Fast mode would remove 1 local file or song Spotify no longer has. "
+            "Keep-order mode keeps it.",
+        ),
+        (
+            2,
+            "Fast mode would remove 2 local files or songs Spotify no longer has. "
+            "Keep-order mode keeps them.",
+        ),
+    ],
+)
+def test_the_fast_mode_question_counts_in_words(
+    fake: FakeSpotify, client: SpotifyClient, cache: PlaylistItemsCache, count: int, text: str
+) -> None:
+    locals_ = [LOCAL.replace("215", str(300 + n)) for n in range(count)]
+    fake.add_playlist("fakelist", [*songs(5), *locals_], local=frozenset(range(5, 5 + count)))
+
+    outcome = shuffle_playlist(client, cache, "fakelist", Mode.FAST, quick())
+
+    assert outcome.message == text
+
+
+def test_the_log_names_an_undo_as_an_undo(
+    fake: FakeSpotify,
+    client: SpotifyClient,
+    cache: PlaylistItemsCache,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fake.add_playlist("fakelist", songs(10))
+    shuffle_playlist(client, cache, "fakelist", Mode.FAST, quick())
+    caplog.set_level(logging.INFO)
+    caplog.clear()
+
+    undo_last_shuffle(client, cache, "fakelist", Mode.FAST, quick())
+
+    assert "Undo done and verified" in caplog.text
+    assert "Shuffle done and verified" not in caplog.text
 
 
 def test_fast_undo_of_only_local_files_needs_keep_order(
@@ -727,7 +786,7 @@ def test_fast_undo_says_what_it_could_not_put_back(
 
     assert outcome.result is Result.DONE
     assert playlist.uris == songs(5)
-    assert outcome.message == ("1 local files or songs Spotify no longer has couldn't be put back.")
+    assert outcome.message == "1 local file or song Spotify no longer has couldn't be put back."
 
 
 def test_the_plan_and_backup_come_from_spotify_not_a_stale_cache(
