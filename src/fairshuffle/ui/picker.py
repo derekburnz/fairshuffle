@@ -23,7 +23,7 @@ is remembered (P4-4).
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import (
     QAbstractItemModel,
@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
 from fairshuffle.shuffle.runner import Mode, Result
 from fairshuffle.spotify.models import Playlist
 from fairshuffle.ui.account import AccountController, AccountState, AccountStatus
+from fairshuffle.ui.links import Opener, open_in_spotify
 from fairshuffle.ui.playlists import PlaylistController, PlaylistsState, PlaylistsStatus
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController
 
@@ -67,6 +68,7 @@ KEEP_DATE_ADDED_TIP = (
 )
 MIN_STEPS_FOR_ESTIMATE = 3  # steps done before the time left is shown
 MIN_SECONDS_FOR_ESTIMATE = 2.0  # and seconds gone
+OPEN_TIP = "Open this playlist in the Spotify app, ready to play from track 1."
 UNDO_TIP = "Put back the order from before this playlist's last shuffle."
 CANCEL_TIP = (
     "Stop the shuffle. Keep-order mode stops between moves; fast mode can only stop before it "
@@ -227,9 +229,13 @@ class PlaylistPicker(QWidget):
         playlists: PlaylistController,
         shuffles: ShuffleController,
         parent: QWidget | None = None,
+        opener: Opener | None = None,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self._account = account
+        self._open: Callable[[str], bool] = (
+            open_in_spotify if opener is None else lambda pid: open_in_spotify(pid, opener)
+        )
         self._playlists = playlists
         self._shuffles = shuffles
         self._shown_playlists: tuple[Playlist, ...] = ()
@@ -306,10 +312,17 @@ class PlaylistPicker(QWidget):
         self.cancel_button.setVisible(False)
         self.shuffle_button = QPushButton("&Shuffle")
         self.shuffle_button.clicked.connect(self.shuffle)
+        # After a finished shuffle or Undo: open the playlist in Spotify to play it (#174).
+        self.open_button = QPushButton("&Open in Spotify")
+        self.open_button.setToolTip(OPEN_TIP)
+        self.open_button.clicked.connect(self.open_in_spotify)
+        self.open_button.setVisible(False)
+        self._open_target: Playlist | None = None
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
         buttons.addStretch()
+        buttons.addWidget(self.open_button)
         buttons.addWidget(self.undo_button)
         buttons.addWidget(self.cancel_button)
         buttons.addWidget(self.shuffle_button)
@@ -380,6 +393,8 @@ class PlaylistPicker(QWidget):
         """Say how a run ended, asking first when the user has a choice to make."""
         outcome = finished.outcome
         self.status_label.setText(finished_text(finished))
+        done = outcome.result is Result.DONE and outcome.changed
+        self._open_target = finished.playlist if done else None
         self._update_buttons()
         if self._account.status.state is not AccountState.SIGNED_IN:
             return  # signed out mid-run: nothing more can be done for this account here
@@ -441,6 +456,10 @@ class PlaylistPicker(QWidget):
             # and its adds, the playlist is short, and only a fast Undo can fill it back in.
             self._shuffles.undo(finished.playlist, finished.mode)
 
+    def open_in_spotify(self) -> None:
+        if self._open_target is not None and not self._open(self._open_target.id):
+            self.status_label.setText("Couldn't open Spotify. Open the playlist there yourself.")
+
     def _bring_forward(self) -> None:
         self.show()
         self.raise_()
@@ -454,6 +473,10 @@ class PlaylistPicker(QWidget):
         self.shuffle_button.setEnabled(ready)
         self.undo_button.setEnabled(ready and self._shuffles.has_backup(playlist.id))  # type: ignore[union-attr]
         self.cancel_button.setVisible(running)
+        target = self._open_target
+        self.open_button.setVisible(
+            not running and target is not None and playlist is not None and playlist.id == target.id
+        )
         self.keep_date_added.setEnabled(not running)
         loading = self._playlists.status.state is PlaylistsState.LOADING
         self.refresh_button.setEnabled(not loading and not running)
