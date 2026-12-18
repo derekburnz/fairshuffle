@@ -67,23 +67,24 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          if ($env:TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') {
+            Write-Error "Tag $env:TAG isn't a version tag like v1.0.0"
+            exit 1
+          }
           if ($env:TAG -ne "v$env:VERSION") {
             Write-Error "Tag $env:TAG doesn't match the app version $env:VERSION in src/fairshuffle/__init__.py"
             exit 1
           }
 
-      - name: Find Inno Setup 6, or install it
+      - name: Find Inno Setup 6
         shell: pwsh
         run: |
-          # GitHub's Windows images ship Inno Setup 6; Chocolatey's official package is the fallback.
+          # GitHub's Windows images ship Inno Setup 6. Nothing is downloaded in its place: an
+          # unpinned install would be an unchecked way into the job that builds the release.
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup --no-progress -y
-            if ($LASTEXITCODE -ne 0) { Write-Error "Installing Inno Setup failed"; exit 1 }
-          }
-          if (-not (Test-Path $iscc)) { Write-Error "ISCC.exe not found"; exit 1 }
+          if (-not (Test-Path $iscc)) { Write-Error "Inno Setup 6 isn't on this runner image"; exit 1 }
           "ISCC=$iscc" >> $env:GITHUB_ENV
-          (Get-Item $iscc).VersionInfo.ProductVersion
+          "Inno Setup $((Get-Item $iscc).VersionInfo.ProductVersion)"
 
       - name: Build, zip and make the installer
         run: uv run --group build python scripts/build_exe.py --zip --installer
