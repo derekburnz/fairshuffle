@@ -5,14 +5,17 @@ Every call goes through SpotifyAuth (auth/oauth.py), which adds the access token
 
 - waits and tries again on 429 (Retry-After, or backoff when Spotify gives no wait), but hands
   QUOTA_EXCEEDED and very long waits straight back as RateLimited, since waiting in the app
-  won't help;
+  won't help. The message says how long Spotify asked for, and until then the client sends
+  nothing more: every call fails at once with the time left (#39), so a retry button, a timer
+  or a second worker can't turn one 429 into a storm of them;
 - backs off and tries again on 5xx and dropped connections, for reads only. A change such as a
   reorder is not idempotent: if the connection drops after Spotify applied it, sending it again
   would move the songs a second time. So a change is retried only when it surely never took
   effect (a 429, or a connection that never opened), and otherwise SpotifyUnavailable says it
   may have been applied, so the caller re-reads the playlist first;
 - maps the rest: 403 to NotOwner for playlists and AccessDenied elsewhere, 400 and 404 to
-  RequestRejected.
+  RequestRejected. Spotify documents no reason codes for 403 (checked 2026-12-18, #40), so the
+  AccessDenied message names the likely causes rather than guess one from the reply's text.
 
 Log lines name the method and path with {id} in place of any ID, never the query string or a
 body.
@@ -76,11 +79,15 @@ class SpotifyClient:
         policy: RetryPolicy | None = None,
         sleep: Callable[[float], None] = time.sleep,
         rng: random.Random | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._auth = auth
         self._policy = policy or RetryPolicy()
         self._sleep = sleep
         self._rng = rng or random.Random()  # noqa: S311  # jitter, not security
+        self._clock = clock
+        self._quiet_until = 0.0  # no call goes out before this clock time (#39)
+        self._quiet_quota = False
 
     def end_sign_in(self) -> None:
         """Stop this client for good (see SpotifyAuth.end). Call it from a worker thread."""
@@ -123,6 +130,7 @@ class SpotifyClient:
         live test (#117) got a 2xx with a body that isn't a JSON object.
         """
         _check_path(path)
+        self._check_quiet()
         method = method.upper()
         is_read = method in _READS
         what = f"{method} {_log_route(path)}"
@@ -190,21 +198,27 @@ class SpotifyClient:
         """How long to wait after a 429, or RateLimited when waiting here isn't worth it."""
         retry_after = retry_after_seconds(response)
         if quota_exceeded(response):
-            raise RateLimited(
-                "Spotify's request quota for this app is used up. Try again later.",
-                retry_after,
-                quota_exceeded=True,
-            )
+            self._go_quiet(retry_after, quota=True)
+            raise RateLimited(rate_limit_message(retry_after, True), retry_after, True)
         if last or (retry_after is not None and retry_after > self._policy.max_retry_after):
-            raise RateLimited(
-                "Spotify asked FairShuffle to slow down. Try again in a little while.",
-                retry_after,
-                quota_exceeded=False,
-            )
+            self._go_quiet(retry_after, quota=False)
+            raise RateLimited(rate_limit_message(retry_after, False), retry_after, False)
         if retry_after is None:
             log.info("%s got 429 with no Retry-After, backing off", what)
             return max(self._policy.base_delay, backoff_delay(attempt, self._policy, self._rng))
         return retry_after
+
+    def _go_quiet(self, retry_after: float | None, quota: bool) -> None:
+        if retry_after is None or retry_after <= 0:
+            return
+        self._quiet_until = max(self._quiet_until, self._clock() + retry_after)
+        self._quiet_quota = quota
+        log.info("Spotify asked for a pause of %.0f s; no calls until then", retry_after)
+
+    def _check_quiet(self) -> None:
+        left = self._quiet_until - self._clock()
+        if left > 0:
+            raise RateLimited(rate_limit_message(left, self._quiet_quota), left, self._quiet_quota)
 
     def _wait(self, seconds: float, what: str, reason: str) -> None:
         log.info("%s: waiting %.1f s after %s", what, seconds, reason)
@@ -227,10 +241,7 @@ class SpotifyClient:
                 raise NotOwner(
                     "You can only shuffle playlists you own or collaborate on" + reason + "."
                 )
-            raise AccessDenied(
-                "Spotify refused access" + reason + ". In development mode, check that your "
-                "account is on the app's User Management list."
-            )
+            raise AccessDenied("Spotify refused access" + reason + ". " + ACCESS_DENIED_CAUSES)
         if status >= 300:  # 3xx too: SpotifyAuth never follows a redirect
             raise RequestRejected(
                 f"Spotify refused the request ({status}){_reason(response)}.", status
@@ -241,6 +252,37 @@ class SpotifyClient:
         if data is None:
             raise SpotifyUnavailable("Spotify sent a reply FairShuffle doesn't understand.")
         return data
+
+
+ACCESS_DENIED_CAUSES = (
+    "Check that your Spotify account is on the app's User Management list in the Spotify "
+    "developer dashboard, and that the app owner's Spotify Premium is active: Spotify only "
+    "lets a development mode app work while its owner has Premium, and after a renewal it "
+    "can take a few hours to work again."
+)
+
+
+def rate_limit_message(seconds: float | None, quota: bool) -> str:
+    """What to tell the user after a 429: what happened, and how long Spotify asked for."""
+    if quota:
+        first = "Spotify's request quota for this app is used up."
+    else:
+        first = "Spotify asked FairShuffle to slow down."
+    return f"{first} Try again {wait_text(seconds)}."
+
+
+def wait_text(seconds: float | None) -> str:
+    """ "in about 2 minutes" and the like; "in a little while" when Spotify gave no time."""
+    if seconds is None:
+        return "in a little while"
+    if seconds < 60:
+        whole = max(1, round(seconds))
+        return f"in {whole} second" + ("" if whole == 1 else "s")
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return f"in about {minutes} minute" + ("" if minutes == 1 else "s")
+    hours = round(seconds / 3600)
+    return f"in about {hours} hour" + ("" if hours == 1 else "s")
 
 
 def _log_route(path: str) -> str:

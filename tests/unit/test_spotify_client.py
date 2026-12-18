@@ -16,7 +16,7 @@ from fairshuffle.auth.oauth import SignInRequired, SpotifyAuth, Tokens
 from fairshuffle.config import load_settings
 from fairshuffle.spotify import client as client_module
 from fairshuffle.spotify import errors
-from fairshuffle.spotify.client import API_BASE, SpotifyClient, new_session
+from fairshuffle.spotify.client import API_BASE, SpotifyClient, new_session, wait_text
 from fairshuffle.spotify.errors import (
     AccessDenied,
     NotOwner,
@@ -497,3 +497,103 @@ def test_turning_certificate_checks_off_later_is_still_refused(
         client.get("/me")
 
     assert len(spotify.calls) == 0
+
+
+# 429 storms (#39) and 403s (#40)
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def timed(waits: list[float]) -> Iterator[tuple[SpotifyClient, FakeClock]]:
+    clock = FakeClock()
+    with new_session() as http:
+        tokens = Tokens(FAKE_ACCESS, "fake-refresh-token-for-tests", 3600, frozenset())
+        auth = SpotifyAuth(http, load_settings(), tokens)
+        timed_client = SpotifyClient(
+            auth, RetryPolicy(), sleep=waits.append, rng=Ceiling(), clock=clock
+        )
+        yield timed_client, clock
+
+
+def test_a_long_wait_says_how_long_and_sends_nothing_until_then(
+    spotify: responses.RequestsMock, timed: tuple[SpotifyClient, FakeClock], waits: list[float]
+) -> None:
+    client, clock = timed
+    spotify.get(ME, status=429, headers={"Retry-After": "600"})
+
+    with pytest.raises(RateLimited, match="slow down. Try again in about 10 minutes."):
+        client.get("/me")
+    clock.now += 240
+    with pytest.raises(RateLimited, match="in about 6 minutes") as caught:
+        client.get("/me")
+
+    assert caught.value.retry_after == 360.0
+    assert len(spotify.calls) == 1  # the second call never left the app
+    assert waits == []
+
+
+def test_calls_go_out_again_once_the_wait_is_over(
+    spotify: responses.RequestsMock, timed: tuple[SpotifyClient, FakeClock]
+) -> None:
+    client, clock = timed
+    spotify.get(ME, status=429, headers={"Retry-After": "600"})
+    spotify.get(ME, json={"id": "fake-user"})
+    with pytest.raises(RateLimited):
+        client.get("/me")
+
+    clock.now += 601
+
+    assert client.get("/me") == {"id": "fake-user"}
+
+
+def test_a_used_up_quota_says_how_long_and_holds_every_call(
+    spotify: responses.RequestsMock, timed: tuple[SpotifyClient, FakeClock]
+) -> None:
+    client, _clock = timed
+    spotify.get(ME, status=429, json=QUOTA_BODY, headers={"Retry-After": "7200"})
+
+    used_up = "quota for this app is used up. Try again in about 2 hours"
+    with pytest.raises(RateLimited, match=used_up):
+        client.get("/me")
+    with pytest.raises(RateLimited) as caught:
+        client.put("/playlists/fake-playlist-id/items", {})
+
+    assert caught.value.quota_exceeded
+    assert len(spotify.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [
+        (None, "in a little while"),
+        (0.4, "in 1 second"),
+        (30, "in 30 seconds"),
+        (60, "in about 1 minute"),
+        (600, "in about 10 minutes"),
+        (3600, "in about 1 hour"),
+        (7200, "in about 2 hours"),
+    ],
+)
+def test_waits_are_said_in_words(seconds: float | None, text: str) -> None:
+    assert wait_text(seconds) == text
+
+
+def test_a_403_outside_playlists_names_the_likely_causes(
+    spotify: responses.RequestsMock, client: SpotifyClient
+) -> None:
+    spotify.get(ME, status=403, json={"error": {"status": 403, "message": "Forbidden"}})
+
+    with pytest.raises(AccessDenied) as caught:
+        client.get("/me")
+
+    message = str(caught.value)
+    assert "User Management" in message
+    assert "Premium" in message
+    assert "Forbidden" not in message  # Spotify's own text is never shown or matched
