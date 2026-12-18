@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -57,6 +58,7 @@ class Progress:
     playlist: Playlist = field(repr=False)  # the name is the user's own data
     done: int = 0
     total: int = 0
+    started: float = field(default_factory=time.monotonic, compare=False)  # for the time left
 
 
 @dataclass(frozen=True)
@@ -182,7 +184,10 @@ class ShuffleController(QObject):
 
     def _on_progress(self, done: int, total: int) -> None:
         if self._running is not None:
-            self._set_running(Progress(self._running.action, self._running.playlist, done, total))
+            running = self._running
+            self._set_running(
+                Progress(running.action, running.playlist, done, total, running.started)
+            )
 
     def _on_account_status(self, status: AccountStatus) -> None:
         if status.state is not AccountState.SIGNED_IN:

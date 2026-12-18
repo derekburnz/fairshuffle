@@ -13,14 +13,16 @@ a load that failed, or a search with no match. A list of hundreds or thousands o
 fills in one go, and while a search narrows it the line underneath says how many it shows.
 
 Shuffle and Undo run through the ShuffleController. While one runs, the line underneath shows
-its progress and Cancel appears. When a run needs the user's say (fast mode would drop local
-files, P4-2, or a fast Undo would remove songs added since) or may have left the playlist
-changed, a dialog asks; otherwise the line underneath says how it went. The "Keep date added
-(slower)" box above the buttons picks keep-order mode and is remembered (P4-4).
+its progress and the time left, a progress bar fills under it and Cancel appears. When a run
+needs the user's say (fast mode would drop local files, P4-2, or a fast Undo would remove songs
+added since) or may have left the playlist changed, a dialog asks; otherwise the line underneath
+says how it went. The "Keep date added (slower)" box above the buttons picks keep-order mode and
+is remembered (P4-4).
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 
 from PySide6.QtCore import (
@@ -39,6 +41,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListView,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QStackedWidget,
     QStyle,
@@ -62,6 +65,8 @@ KEEP_DATE_ADDED_TIP = (
     "Moves the songs one at a time, so each keeps its date added and local files stay. "
     "About 20 seconds for 60 songs. Unticked, FairShuffle rewrites the list in a few seconds."
 )
+MIN_STEPS_FOR_ESTIMATE = 3  # steps done before the time left is shown
+MIN_SECONDS_FOR_ESTIMATE = 2.0  # and seconds gone
 UNDO_TIP = "Put back the order from before this playlist's last shuffle."
 CANCEL_TIP = (
     "Stop the shuffle. Keep-order mode stops between moves; fast mode can only stop before it "
@@ -110,14 +115,39 @@ def quoted(text: str, limit: int = MAX_NAME_SHOWN) -> str:
     return f"\u201c{text}\u201d"
 
 
-def running_text(progress: Progress) -> str:
-    """ "Shuffling “Road trip”… 12 of 59 steps", for the line under the list."""
+def running_text(progress: Progress, now: float | None = None) -> str:
+    """ "Shuffling “Road trip”… 12 of 59 steps, about 20 seconds left", for the line under
+    the list. now is time.monotonic() unless a test gives it."""
     name = quoted(progress.playlist.name or UNTITLED)
     verb = "Shuffling" if progress.action is Action.SHUFFLE else "Putting back"
     if progress.total:
         steps = "step" if progress.total == 1 else "steps"
-        return f"{verb} {name}\u2026 {progress.done:,} of {progress.total:,} {steps}"
+        text = f"{verb} {name}\u2026 {progress.done:,} of {progress.total:,} {steps}"
+        left = time_left(progress, time.monotonic() if now is None else now)
+        return f"{text}, {left}" if left else text
     return f"{verb} {name}\u2026"
+
+
+def time_left(progress: Progress, now: float) -> str:
+    """ "about 20 seconds left" from the pace so far, or "" until there is enough to go on.
+
+    Keep-order runs go at a steady pace (one move each, paced), so the estimate settles after
+    a few steps. It is rounded so it doesn't flicker: 5 seconds under a minute, then minutes.
+    """
+    elapsed = now - progress.started
+    remaining = progress.total - progress.done
+    if (
+        progress.done < MIN_STEPS_FOR_ESTIMATE
+        or elapsed < MIN_SECONDS_FOR_ESTIMATE
+        or not remaining
+    ):
+        return ""
+    seconds = elapsed / progress.done * remaining
+    if seconds < 60:
+        rounded = max(5, 5 * round(seconds / 5))
+        return "less than a minute left" if rounded >= 60 else f"about {rounded} seconds left"
+    minutes = round(seconds / 60)
+    return f"about {minutes} minute{'' if minutes == 1 else 's'} left"
 
 
 def finished_text(finished: Finished) -> str:
@@ -252,6 +282,12 @@ class PlaylistPicker(QWidget):
         self.status_label = QLabel()
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.status_label.setWordWrap(True)
+        # Shown while a run goes: filling as Spotify confirms each write, or a moving bar until
+        # the run knows how many writes it needs (#46).
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setTextVisible(False)  # the line above says it in words
+        self.progress_bar.setAccessibleName("Shuffle progress")
+        self.progress_bar.setVisible(False)
 
         self.keep_date_added = QCheckBox(KEEP_DATE_ADDED)
         self.keep_date_added.setToolTip(KEEP_DATE_ADDED_TIP)
@@ -285,6 +321,7 @@ class PlaylistPicker(QWidget):
         layout.addWidget(self.search)
         layout.addWidget(self.body, stretch=1)
         layout.addWidget(self.status_label)
+        layout.addWidget(self.progress_bar)
         layout.addWidget(self.keep_date_added)
         layout.addLayout(buttons)
 
@@ -331,6 +368,12 @@ class PlaylistPicker(QWidget):
     def show_running(self, progress: Progress | None) -> None:
         if progress is not None:
             self.status_label.setText(running_text(progress))
+            if progress.total:
+                self.progress_bar.setRange(0, progress.total)
+                self.progress_bar.setValue(progress.done)
+            else:
+                self.progress_bar.setRange(0, 0)  # busy: the run is still reading and planning
+        self.progress_bar.setVisible(progress is not None)
         self._update_buttons()
 
     def show_finished(self, finished: Finished) -> None:
