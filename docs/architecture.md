@@ -137,7 +137,7 @@ Qt draws the tray and windows on the main thread. Anything that waits on the net
 5. `auth/loopback.py`: accepts one callback, checks `state`, shows "You can close this tab", stops.
 6. `auth/oauth.py`: exchanges `code` plus `code_verifier` for tokens.
 7. `auth/token_store.py`: refresh token to Credential Manager; access token stays in memory.
-8. `auth/oauth.py` (`SpotifyAuth`): on 401 refresh once and retry; on `400 invalid_grant` delete the token and raise `SignInRequired`. `spotify/client.py` sends every API call through it.
+8. `auth/oauth.py` (`SpotifyAuth`): on 401 refresh once and retry; on `400 invalid_grant` read the saved token again: if another FairShuffle process saved a newer one, try that once; delete the saved token only while it is still the one Spotify refused (#107), then raise `SignInRequired`. `spotify/client.py` sends every API call through it.
 
 Scopes are the four playlist scopes, `playlist-read-private`, `playlist-read-collaborative`, `playlist-modify-private` and `playlist-modify-public`, plus `user-read-private`. Spotify's scopes page lists `user-read-private` as the scope `GET /me` needs, and the docs don't say whether `display_name` comes back without it, so Derek chose to ask for it (P2-4). Its other fields (country, product, explicit content) are gone for development mode apps, so it adds nothing else. `user-read-email` is not asked for. If Spotify gives no name, the menu falls back to "Signed in to Spotify".
 
