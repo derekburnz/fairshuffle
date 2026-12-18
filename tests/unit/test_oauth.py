@@ -722,3 +722,75 @@ def test_ending_waits_for_a_refresh_already_under_way(
 
     assert events == ["refresh saved", "ended"]
     assert stored() == "fake-refresh-token-rotated"  # saved before end() returned
+
+
+# Two processes sharing the saved sign-in (#107)
+
+
+def refresh_answers(spotify: responses.RequestsMock, good: dict[str, str]) -> list[str]:
+    """Answers each refresh by the token it spends: good maps a token to the new access token,
+    anything else is invalid_grant. Returns the tokens spent, in order."""
+    spent: list[str] = []
+
+    def answer(request: requests.PreparedRequest) -> tuple[int, dict[str, str], str]:
+        sent = parse_qs(str(request.body or ""))["refresh_token"][0]
+        spent.append(sent)
+        if sent in good:
+            return 200, {}, json.dumps(token_reply(good[sent], None))
+        return 400, {}, json.dumps({"error": "invalid_grant"})
+
+    spotify.add_callback(responses.POST, TOKEN_URL, callback=answer)
+    return spent
+
+
+def test_a_token_another_process_rotated_is_tried_instead_of_signing_out(
+    spotify: responses.RequestsMock, auth: SpotifyAuth
+) -> None:
+    keyring.set_password("FairShuffle", "spotify-refresh-token", FAKE_REFRESH_2)
+    spent = refresh_answers(spotify, {FAKE_REFRESH_2: FAKE_ACCESS_2})
+
+    auth.refresh()
+
+    assert spent == [FAKE_REFRESH, FAKE_REFRESH_2]
+    assert auth.access_token() == FAKE_ACCESS_2
+    assert stored() == FAKE_REFRESH_2  # the newer sign-in is kept
+
+
+def test_the_spent_token_is_removed_only_while_it_is_still_the_saved_one(
+    spotify: responses.RequestsMock, auth: SpotifyAuth
+) -> None:
+    keyring.set_password("FairShuffle", "spotify-refresh-token", FAKE_REFRESH)
+    spent = refresh_answers(spotify, {})
+
+    with pytest.raises(SignInRequired):
+        auth.refresh()
+
+    assert spent == [FAKE_REFRESH]
+    assert stored() is None
+
+
+def test_a_newer_token_spotify_also_refuses_is_removed_after_one_try(
+    spotify: responses.RequestsMock, auth: SpotifyAuth
+) -> None:
+    keyring.set_password("FairShuffle", "spotify-refresh-token", FAKE_REFRESH_2)
+    spent = refresh_answers(spotify, {})
+
+    with pytest.raises(SignInRequired):
+        auth.refresh()
+
+    assert spent == [FAKE_REFRESH, FAKE_REFRESH_2]
+    assert stored() is None
+
+
+def test_no_token_value_reaches_the_log_when_the_saved_sign_in_changed(
+    spotify: responses.RequestsMock, auth: SpotifyAuth, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    keyring.set_password("FairShuffle", "spotify-refresh-token", FAKE_REFRESH_2)
+    refresh_answers(spotify, {FAKE_REFRESH_2: FAKE_ACCESS_2})
+
+    auth.refresh()
+
+    assert "The saved sign-in changed during the refresh" in caplog.text
+    for secret in (FAKE_REFRESH, FAKE_REFRESH_2, FAKE_ACCESS_2):
+        assert secret not in caplog.text

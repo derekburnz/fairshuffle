@@ -367,11 +367,32 @@ class SpotifyAuth:
     def _refresh_or_forget(
         http: requests.Session, settings: SpotifySettings, refresh_token: str
     ) -> Tokens:
-        """Refresh, and if Spotify says the sign-in is over, remove the saved token first."""
-        try:
-            return refresh_tokens(http, settings, refresh_token)
-        except SignInRequired:
-            pass
+        """Refresh, and if Spotify says the sign-in is over, remove the saved token first.
+
+        Compare and delete (#107): another FairShuffle process sharing the saved sign-in may
+        have spent this token and saved the newer one Spotify gave it. So before deleting, the
+        saved token is read again. If it is still the one that was spent, it is removed; if it
+        has changed, the newer one is tried once instead, and only removed if Spotify refuses
+        that one too and it is still the one saved."""
+        spent = refresh_token
+        for attempt in range(2):
+            try:
+                return refresh_tokens(http, settings, spent)
+            except SignInRequired:
+                pass
+            try:
+                saved = load_refresh_token()
+            except TokenStoreError:  # can't tell, so treat the spent token as the saved one
+                saved = spent
+            if saved is None:
+                raise SignInRequired("Spotify needs you to sign in again.")
+            if saved != spent and attempt == 0:
+                log.info("The saved sign-in changed during the refresh; trying the newer one")
+                spent = saved
+                continue
+            if saved != spent:  # changed again: another process is using it, so leave it be
+                raise SignInRequired("Spotify needs you to sign in again.")
+            break
         try:
             delete_refresh_token()
         except TokenStoreError:  # the user must still be sent back to sign in
