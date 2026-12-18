@@ -39,6 +39,7 @@ from fairshuffle.ui.account import AccountState, AccountStatus  # noqa: E402
 from fairshuffle.ui.picker import PlaylistPicker  # noqa: E402
 from fairshuffle.ui.playlists import PlaylistController  # noqa: E402
 from fairshuffle.ui.settings_window import SettingsWindow  # noqa: E402
+from fairshuffle.ui.setup_window import SetupWindow  # noqa: E402
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController  # noqa: E402
 from fairshuffle.ui.tray import TrayIcon  # noqa: E402
 
@@ -202,7 +203,12 @@ def main() -> int:
     save_gif(frames, "demo.gif")
     picker.hide()
 
-    settings = SettingsWindow(shuffles, StartWithWindows(EXE, StandInRegistry()))
+    setup = SetupWindow(open_url=lambda _url: True, redirect_uri="http://127.0.0.1:8888/callback")
+    setup.open()
+    save(shot(setup), "setup-window.png")
+    setup.hide()
+
+    settings = SettingsWindow(shuffles, StartWithWindows(EXE, StandInRegistry()), lambda: None)
     settings.open()
     save(shot(settings), "settings-window.png")
     settings.hide()
