@@ -6,6 +6,8 @@
 
 **A true shuffle player for Spotify.**
 
+![FairShuffle's picker shuffling a playlist, with the progress bar and time left, then Open in Spotify](docs/screenshots/demo.gif)
+
 A Windows 11 tray app that gives your Spotify playlists a true Fisher-Yates shuffle, two ways:
 
 - **True Shuffle:** while a playlist plays in the Spotify app, tick True Shuffle in FairShuffle's tray menu. The rest of the playlist carries on in a fair random order in Spotify itself, and the playlist is never changed.
@@ -34,6 +36,8 @@ Milestone M5 (v0.5.0) makes it usable from the tray: Shuffle, Undo and Cancel in
 Milestone M6 (v0.6.0) adds **True Shuffle**, a tick box in the tray menu. It turns Spotify's shuffle off and plays the playlist you have on in a Fisher-Yates order, keeping the song that is playing at the same point, without changing the playlist or adding anything to your library. It was checked against the real Spotify app on a test playlist: all 17 checks passed, with song lists of up to 1,000 songs.
 
 Milestone M7 (v0.7.0) hardens it. When Spotify asks FairShuffle to slow down for a while, or the app's request quota is used up, it says how long to wait and sends nothing until then; a refused request names the likely cause. A playlist edited somewhere else mid-shuffle, a dropped connection or a PC going to sleep stops the run with every song still there and offers Undo. Playlists of 10,000 songs are tested, and a full log and leak review passed.
+
+Milestone M8 (v0.9.0) polishes it. FairShuffle has its own icon, a die that turns white or near-black to match the taskbar, and its windows follow Windows' light and dark mode. The picker shows a progress bar with the time left, and an **Open in Spotify** button once a shuffle is done. A new **Settings** window holds "Keep date added" and **Start FairShuffle when I sign in to Windows** (off by default). Every control has a name Narrator reads, and results are announced ([screenshots](docs/screenshots/)).
 
 The [roadmap](docs/planning/ROADMAP.md) lists every milestone and issue.
 

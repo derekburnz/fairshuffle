@@ -1,0 +1,223 @@
+"""Draws the README's screenshots and demo GIF from the real windows, with made-up data (#48).
+
+    uv run --group docs python scripts/make_screenshots.py
+
+Nothing here signs in or calls Spotify: a stand-in account says "Signed in as Alex Example" and
+the playlists are invented, so no personal data can reach the pictures. Only FairShuffle's own
+widgets are drawn (never the desktop), into docs/screenshots/. On Windows the windows use Qt's
+windows11 style, as the app does; elsewhere Qt's portable Fusion style.
+
+Pillow (the docs dependency group) writes the GIF; Qt can't.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+if sys.platform != "win32":
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # draw without a screen
+
+from PIL import Image
+from PySide6.QtCore import QObject, QPoint, Signal
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtWidgets import QApplication, QWidget
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from fairshuffle.app import create_application  # noqa: E402
+from fairshuffle.shuffle.runner import Mode, Outcome, Result  # noqa: E402
+from fairshuffle.spotify.models import Playlist  # noqa: E402
+from fairshuffle.storage.startup import StartWithWindows  # noqa: E402
+from fairshuffle.ui import playlists as playlists_module  # noqa: E402
+from fairshuffle.ui.account import AccountState, AccountStatus  # noqa: E402
+from fairshuffle.ui.picker import PlaylistPicker  # noqa: E402
+from fairshuffle.ui.playlists import PlaylistController  # noqa: E402
+from fairshuffle.ui.settings_window import SettingsWindow  # noqa: E402
+from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController  # noqa: E402
+from fairshuffle.ui.tray import TrayIcon  # noqa: E402
+
+OUT = ROOT / "docs" / "screenshots"
+BACKGROUND = QColor("#e8ecf1")  # a soft grey behind each window, like the earlier screenshots
+MARGIN = 20
+EXE = Path("C:/Program Files/FairShuffle/FairShuffle.exe")
+PLAYLISTS = (
+    ("Road Trip", 60),
+    ("Focus Beats", 148),
+    ("Morning Run", 64),
+    ("Late Night Jazz", 212),
+    ("Sunday Chores", 37),
+)
+
+
+class StandInAccount(QObject):
+    """Looks signed in to the windows; has no client, so nothing can call Spotify."""
+
+    status_changed = Signal(object)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.client = object()
+        self.status = AccountStatus(AccountState.SIGNED_IN, name="Alex Example")
+
+
+class StandInRegistry:
+    """Start with Windows reads and writes this, never the real registry."""
+
+    def __init__(self) -> None:
+        self.value: str | None = None
+
+    def read(self) -> str | None:
+        return self.value
+
+    def write(self, command: str) -> None:
+        self.value = command
+
+    def delete(self) -> None:
+        self.value = None
+
+
+class NoBackups(ShuffleController):
+    """A ShuffleController that never starts a run and sees a backup for every playlist."""
+
+    def has_backup(self, playlist_id: str) -> bool:
+        return True
+
+
+def run_now(job: Callable[[], Any], done: Callable[[Any], None]) -> None:
+    done(job())
+
+
+def made_up_playlists() -> tuple[Playlist, ...]:
+    return tuple(
+        Playlist(
+            id=f"madeup{number}",
+            name=name,
+            owner_id="example",
+            collaborative=False,
+            snapshot_id="example-snapshot",
+            item_count=count,
+        )
+        for number, (name, count) in enumerate(PLAYLISTS, start=1)
+    )
+
+
+def framed(image: QImage) -> QImage:
+    """image on a soft background with a margin, so a white window doesn't melt into a page."""
+    out = QImage(
+        image.width() + 2 * MARGIN, image.height() + 2 * MARGIN, QImage.Format.Format_RGB32
+    )
+    out.fill(BACKGROUND)
+    painter = QPainter(out)
+    painter.drawImage(QPoint(MARGIN, MARGIN), image)
+    painter.end()
+    return out
+
+
+def shot(widget: QWidget) -> QImage:
+    QApplication.processEvents()
+    return framed(widget.grab().toImage())
+
+
+def save(image: QImage, name: str) -> None:
+    path = OUT / name
+    if not image.save(str(path)):
+        raise SystemExit(f"Couldn't write {path}")
+    print(f"wrote {path.relative_to(ROOT)}")
+
+
+def to_pillow(image: QImage) -> Image.Image:
+    rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    size = (rgba.width(), rgba.height())
+    data = bytes(rgba.constBits())  # type: ignore[arg-type]
+    picture = Image.frombuffer("RGBA", size, data, "raw", "RGBA", rgba.bytesPerLine(), 1)
+    return picture.convert("RGB")
+
+
+def save_gif(frames: list[tuple[QImage, int]], name: str) -> None:
+    """frames are (image, milliseconds shown). Loops forever, like a README demo should."""
+    pictures = [to_pillow(image) for image, _ in frames]
+    pictures[0].save(
+        OUT / name,
+        save_all=True,
+        append_images=pictures[1:],
+        duration=[ms for _, ms in frames],
+        loop=0,
+        optimize=True,
+    )
+    print(f"wrote {(OUT / name).relative_to(ROOT)}")
+
+
+def main() -> int:
+    app = create_application()
+    if sys.platform == "win32":
+        app.setStyle("windows11")
+    OUT.mkdir(parents=True, exist_ok=True)
+
+    shown = made_up_playlists()
+    playlists_module.user_id = lambda _client: "example"  # type: ignore[assignment]
+    playlists_module.list_editable_playlists = lambda _client, _owner: list(shown)  # type: ignore[assignment]
+    account = StandInAccount()
+    lists = PlaylistController(account, runner=run_now)  # type: ignore[arg-type]
+    shuffles = NoBackups(account, runner=run_now)  # type: ignore[arg-type]
+    picker = PlaylistPicker(account, lists, shuffles)  # type: ignore[arg-type]
+    picker.open_in_spotify = lambda: None  # type: ignore[method-assign]
+    lists.refresh()
+    picker.show()
+    picker.list.setCurrentIndex(picker.filtered.index(0, 0))
+    road_trip = shown[0]
+
+    frames: list[tuple[QImage, int]] = []
+    still = shot(picker)
+    save(still, "picker-window.png")
+    frames.append((still, 1800))
+
+    started = time.monotonic()
+    shuffles._running = Progress(Action.SHUFFLE, road_trip)  # noqa: SLF001  # drawing only
+    picker.show_running(shuffles.running)
+    frames.append((shot(picker), 700))
+    for done in (6, 18, 31, 44, 57):
+        progress = Progress(Action.SHUFFLE, road_trip, done, 59, started - done * 0.34)
+        shuffles._running = progress  # noqa: SLF001
+        picker.show_running(progress)
+        image = shot(picker)
+        frames.append((image, 450))
+        if done == 31:
+            save(image, "picker-progress.png")
+
+    shuffles._running = None  # noqa: SLF001
+    picker.show_running(None)
+    finished = Finished(
+        Action.SHUFFLE, road_trip, Mode.KEEP_ORDER, Outcome(Result.DONE, changed=True)
+    )
+    picker.show_finished(finished)
+    done_image = shot(picker)
+    save(done_image, "picker-shuffled.png")
+    frames.append((done_image, 3200))
+    save_gif(frames, "demo.gif")
+    picker.hide()
+
+    settings = SettingsWindow(shuffles, StartWithWindows(EXE, StandInRegistry()))
+    settings.open()
+    save(shot(settings), "settings-window.png")
+    settings.hide()
+
+    tray = TrayIcon(
+        quit_app=app.quit,
+        account=account,  # type: ignore[arg-type]
+        playlists=lists,
+        shuffles=shuffles,
+        taskbar_light=lambda: False,
+    )
+    tray.menu.adjustSize()
+    save(framed(tray.menu.grab().toImage()), "tray-menu.png")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
