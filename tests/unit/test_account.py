@@ -19,6 +19,7 @@ from fairshuffle.ui import account as account_module
 from fairshuffle.ui.account import (
     PLAYBACK_SIGN_IN,
     SIGN_IN_CANCELLED,
+    SIGN_IN_ENDED,
     UNEXPECTED,
     AccountController,
     AccountState,
@@ -437,6 +438,103 @@ def test_cancel_sign_in_reaches_the_attempt(seen: list[AccountStatus]) -> None:
     account.cancel_sign_in()
 
     assert FakeSignIn.created[0].cancelled
+
+
+def test_a_new_client_id_restarts_a_sign_in_that_is_waiting(
+    spotify: responses.RequestsMock, seen: list[AccountStatus]
+) -> None:
+    """Saving a new Client ID mid sign-in must not leave the old attempt waiting (v1.0 review)."""
+    runner = Runner(held=True)
+    account = controller(seen, runner)
+    account.sign_in()
+
+    account.restart_sign_in()
+    assert FakeSignIn.created[0].cancelled
+    FakeSignIn.result = ListenerCancelled("Sign-in was cancelled.")
+    runner.release()  # the old attempt stops; a new one starts at once
+
+    assert len(FakeSignIn.created) == 2
+    assert account.status.state is AccountState.SIGNING_IN
+    assert all(status.message is None for status in seen)  # no "cancelled" in between
+    FakeSignIn.result = "ok"
+    spotify.get(ME, json={"display_name": "Fake User"})
+    runner.release()
+    assert account.status.state is AccountState.SIGNED_IN
+
+
+def test_a_restart_with_no_sign_in_waiting_just_signs_in(
+    spotify: responses.RequestsMock, seen: list[AccountStatus]
+) -> None:
+    spotify.get(ME, json={"display_name": "Fake User"})
+    account = controller(seen)
+
+    account.restart_sign_in()
+
+    assert len(FakeSignIn.created) == 1
+    assert account.status.state is AccountState.SIGNED_IN
+
+
+def test_sign_out_during_a_restart_stops_it(seen: list[AccountStatus]) -> None:
+    runner = Runner(held=True)
+    account = controller(seen, runner)
+    account.sign_in()
+    account.restart_sign_in()
+
+    account.sign_out()
+    FakeSignIn.result = ListenerCancelled("Sign-in was cancelled.")
+    runner.release()  # the cancelled attempt: stale, dropped
+    runner.release()  # the sign-out
+
+    assert len(FakeSignIn.created) == 1
+    assert account.status.state is AccountState.SIGNED_OUT
+
+
+def test_spotify_ending_the_sign_in_mid_run_offers_sign_in_again(
+    spotify: responses.RequestsMock, seen: list[AccountStatus]
+) -> None:
+    """A playlist load that finds the sign-in ended must not leave "Signed in as" in the menu."""
+    spotify.get(ME, json={"display_name": "Fake User"})
+    account = controller(seen)
+    account.sign_in()
+    client = account.client
+    assert client is not None
+    spotify.get(ME, status=401)
+    spotify.post(TOKEN_URL, status=400, json={"error": "invalid_grant"})
+
+    with pytest.raises(SignInRequired):
+        client.get("/me")  # as a worker would
+
+    assert account.status == AccountStatus(AccountState.SIGN_IN_AGAIN, message=SIGN_IN_ENDED)
+    assert account.client is None
+    assert stored() is None
+
+
+def test_an_old_client_ending_changes_nothing(
+    spotify: responses.RequestsMock, seen: list[AccountStatus]
+) -> None:
+    spotify.get(ME, json={"display_name": "Fake User"})
+    account = controller(seen)
+    account.sign_in()
+    old = account.client
+    assert old is not None
+    account.sign_out()
+
+    account._sign_in_ended.emit(old)
+
+    assert account.status.state is AccountState.SIGNED_OUT
+
+
+def test_a_client_id_spotify_refuses_at_start_asks_for_setup(
+    spotify: responses.RequestsMock, seen: list[AccountStatus]
+) -> None:
+    save_refresh_token()
+    spotify.post(TOKEN_URL, status=400, json={"error": "invalid_client"})
+    account = controller(seen)
+
+    account.start()
+
+    assert account.status.state is AccountState.SETUP_NEEDED
+    assert "Set up FairShuffle" in (account.status.message or "")
 
 
 # Signing out

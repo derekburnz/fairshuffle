@@ -274,7 +274,8 @@ class TrayIcon(QSystemTrayIcon):
 
     def _on_setup_saved(self) -> None:
         if self._account is not None:  # pragma: no branch  # setup only shows with an account
-            self._account.sign_in()  # a new app means a new sign-in, even if signed in before
+            # A new app means a new sign-in, even if signed in before or one is waiting already.
+            self._account.restart_sign_in()
 
     def show_true_shuffle_status(self, status: ToggleStatus) -> None:
         """Keep the tick box in step with the toggle, and pass on any message once."""

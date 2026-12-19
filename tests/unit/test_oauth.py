@@ -17,6 +17,7 @@ from responses import matchers
 
 from fairshuffle.auth import oauth
 from fairshuffle.auth.oauth import (
+    InvalidClient,
     SignInRequired,
     SpotifyAuth,
     TokenError,
@@ -267,6 +268,16 @@ def test_error_replies_raise_token_error_quoting_only_the_code(
         refresh_tokens(http, settings, FAKE_REFRESH)
 
     assert FAKE_REFRESH not in str(caught.value)
+
+
+@pytest.mark.parametrize("status", [400, 401])
+def test_invalid_client_points_at_setup(
+    spotify: responses.RequestsMock, http: requests.Session, settings: SpotifySettings, status: int
+) -> None:
+    spotify.post(TOKEN_URL, status=status, json={"error": "invalid_client"})
+
+    with pytest.raises(InvalidClient, match="Set up FairShuffle"):
+        refresh_tokens(http, settings, FAKE_REFRESH)
 
 
 @pytest.mark.parametrize(
@@ -521,6 +532,38 @@ def test_a_401_whose_refresh_is_refused_means_sign_in_again(
         auth.request("GET", API_URL)
 
     assert stored() is None
+
+
+def test_the_end_of_a_sign_in_is_passed_on_once(
+    spotify: responses.RequestsMock, auth: SpotifyAuth
+) -> None:
+    """The account menu hears when Spotify ends the sign-in mid-run (review of v1.0)."""
+    ended: list[bool] = []
+    auth.on_ended = lambda: ended.append(True)
+    keyring.set_password("FairShuffle", "spotify-refresh-token", FAKE_REFRESH)
+    spotify.get(API_URL, status=401)
+    spotify.post(TOKEN_URL, status=400, json={"error": "invalid_grant"})
+
+    for _ in range(2):
+        with pytest.raises(SignInRequired):
+            auth.request("GET", API_URL)
+
+    assert ended == [True]
+
+
+def test_a_failing_end_callback_still_raises_sign_in_required(
+    spotify: responses.RequestsMock, auth: SpotifyAuth
+) -> None:
+    def broken() -> None:
+        raise RuntimeError("boom")
+
+    auth.on_ended = broken
+    keyring.set_password("FairShuffle", "spotify-refresh-token", FAKE_REFRESH)
+    spotify.get(API_URL, status=401)
+    spotify.post(TOKEN_URL, status=400, json={"error": "invalid_grant"})
+
+    with pytest.raises(SignInRequired):
+        auth.request("GET", API_URL)
 
 
 def test_other_errors_are_handed_back_without_a_refresh(

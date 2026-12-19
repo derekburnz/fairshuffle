@@ -74,6 +74,17 @@ class TokenError(Exception):
     """The token endpoint couldn't be reached or gave an unusable reply. Never quotes a token."""
 
 
+INVALID_CLIENT = (
+    "Spotify's sign-in service answered {status} (invalid_client): it doesn't know this "
+    'Client ID, or the app was deleted. Pick "Set up FairShuffle" in the menu and enter '
+    "the Client ID again."
+)
+
+
+class InvalidClient(TokenError):
+    """Spotify refused the Client ID itself (OAuth invalid_client), so no sign-in can work."""
+
+
 @dataclass(frozen=True, slots=True)
 class Tokens:
     """One reply from the token endpoint. Both tokens are left out of repr."""
@@ -165,6 +176,8 @@ def _read_reply(response: requests.Response) -> dict[str, Any]:
     code = error if isinstance(error, str) and _ERROR_CODE.fullmatch(error) else None
     if response.status_code == 400 and code == "invalid_grant":
         raise SignInRequired("Spotify needs you to sign in again.")
+    if response.status_code in (400, 401) and code == "invalid_client":
+        raise InvalidClient(INVALID_CLIENT.format(status=response.status_code))
     detail = code or "no error code"
     raise TokenError(f"Spotify's sign-in service answered {response.status_code} ({detail}).")
 
@@ -233,6 +246,9 @@ class SpotifyAuth:
         # so two refreshes at once could spend the old one twice and end the sign-in.
         self._lock = threading.RLock()
         self._signed_out = False  # set once Spotify ends the sign-in, so no thread asks again
+        # Called once, on the worker thread that found out, when Spotify ends this sign-in
+        # mid-run (the six months ran out, or access was removed), so the menu can say so.
+        self.on_ended: Callable[[], None] | None = None
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(scope={sorted(self._tokens.scope)!r})"
@@ -354,11 +370,21 @@ class SpotifyAuth:
             self._tokens = self._refresh_or_forget(self._http, self._settings, old)
         except SignInRequired:
             self._signed_out = True
+            self._tell_ended()
             raise
         self._expires_at = self._deadline(self._tokens)
         if self._tokens.refresh_token != old:
             save_refresh_token(self._tokens.refresh_token)
         log.info("Refreshed the Spotify access token")
+
+    def _tell_ended(self) -> None:
+        callback = self.on_ended
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception as error:  # the caller still gets SignInRequired
+            log.error("Couldn't pass on the end of the sign-in (%s)", type(error).__name__)
 
     def _deadline(self, tokens: Tokens) -> float:
         return self._clock() + max(tokens.expires_in - EXPIRY_MARGIN_SECONDS, 0)
