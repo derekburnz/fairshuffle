@@ -73,6 +73,12 @@ def _reader(env_file: Path | None) -> Callable[[str], str]:
     return read
 
 
+def client_id_set_elsewhere(env_file: Path | None = None) -> bool:
+    """True when the environment or a .env names a Client ID, which wins over settings.json."""
+    value = _reader(env_file)(CLIENT_ID_VARIABLE)
+    return bool(value) and value != PLACEHOLDER_CLIENT_ID
+
+
 def redirect_uri(env_file: Path | None = None) -> str:
     """The Redirect URI to register in the Spotify dashboard, for the setup window to show."""
     return _reader(env_file)(REDIRECT_URI_VARIABLE) or DEFAULT_REDIRECT_URI

@@ -271,8 +271,10 @@ class LoopbackListener:
                 f"Port {target.port} on 127.0.0.1 is in use, so sign-in can't listen for "
                 "Spotify's reply. If you just tried to sign in, wait a minute and try again "
                 "(Windows holds the port briefly after each try). Otherwise another program "
-                "has it: close that program or pick another port in both .env and the Spotify "
-                "dashboard."
+                "has it: close that program, or use another port. For that, add a line such as "
+                "SPOTIFY_REDIRECT_URI=http://127.0.0.1:8889/callback to a .env file next to "
+                "FairShuffle.exe (the project's .env when running from source) and add the same "
+                "Redirect URI to your app in the Spotify dashboard."
             ) from error
         self._server.timeout = POLL_SECONDS
         log.info("Sign-in listener ready on 127.0.0.1 port %d", self.port)

@@ -18,6 +18,7 @@ from fairshuffle.ui.setup_window import (
     INVALID,
     NO_SECRET,
     SAVE_FAILED,
+    SET_ELSEWHERE,
     SetupWindow,
 )
 from fairshuffle.ui.tray import TrayIcon
@@ -41,7 +42,11 @@ def opened() -> Opened:
 
 @pytest.fixture
 def window(qtbot: QtBot, opened: Opened) -> Iterator[SetupWindow]:
-    window = SetupWindow(open_url=opened, redirect_uri="http://127.0.0.1:8888/callback")
+    window = SetupWindow(
+        open_url=opened,
+        redirect_uri="http://127.0.0.1:8888/callback",
+        set_elsewhere=lambda: False,  # the test run's fake SPOTIFY_CLIENT_ID would say otherwise
+    )
     qtbot.addWidget(window)
     window.open()
     yield window
@@ -214,3 +219,19 @@ def test_settings_offers_to_change_the_spotify_app(qtbot: QtBot) -> None:
     plain = SettingsWindow(shuffles, StartWithWindows(None))
     qtbot.addWidget(plain)
     assert plain.change_app_button.isHidden()
+
+
+def test_a_client_id_set_in_the_environment_or_env_is_pointed_out(
+    qtbot: QtBot, opened: Opened
+) -> None:
+    """Otherwise Save would seem to work while sign-in kept the other Client ID (v1.0 review)."""
+    window = SetupWindow(open_url=opened, redirect_uri="x", set_elsewhere=lambda: True)
+    qtbot.addWidget(window)
+    window.open()
+
+    assert window.note.text() == SET_ELSEWHERE
+    window.client_id.setText("not valid")
+    window.save()
+    window.client_id.setText("x")
+    assert window.note.text() == SET_ELSEWHERE  # back to the right note, not NO_SECRET
+    window.hide()
