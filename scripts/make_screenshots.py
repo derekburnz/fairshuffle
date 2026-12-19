@@ -82,6 +82,12 @@ class StandInRegistry:
     def delete(self) -> None:
         self.value = None
 
+    def switched_off(self) -> bool:
+        return False
+
+    def clear_switch(self) -> None:
+        pass
+
 
 class NoBackups(ShuffleController):
     """A ShuffleController that never starts a run and sees a backup for every playlist."""
