@@ -427,8 +427,11 @@ def test_a_busy_port_gives_a_clear_error() -> None:
         other_program.listen()
         busy = other_program.getsockname()[1]
 
-        with pytest.raises(PortInUse, match=f"Port {busy} on 127.0.0.1 is in use"):
+        with pytest.raises(PortInUse, match=f"Port {busy} on 127.0.0.1 is in use") as caught:
             LoopbackListener(RedirectTarget(port=busy, path="/callback"), STATE)
+
+    # An installed copy has no .env yet, so the message must say where one goes (v1.0 review).
+    assert "next to FairShuffle.exe" in str(caught.value)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="SO_EXCLUSIVEADDRUSE is Windows only")
