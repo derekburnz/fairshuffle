@@ -48,6 +48,10 @@ NO_SECRET = "FairShuffle never needs the client secret. Leave it hidden."  # noq
 INVALID = "That doesn't look like a Client ID: 32 letters and digits, no spaces."
 SAVE_FAILED = "Couldn't save the Client ID. Check that FairShuffle can write to your AppData."
 COPIED = "Copied."
+SET_ELSEWHERE = (
+    "A SPOTIFY_CLIENT_ID in your environment or in a .env file is used instead of the Client "
+    "ID saved here. Remove it there to use this one."
+)
 
 
 class SetupWindow(QWidget):
@@ -59,9 +63,12 @@ class SetupWindow(QWidget):
         self,
         open_url: Callable[[QUrl], bool] = QDesktopServices.openUrl,
         redirect_uri: str | None = None,
+        set_elsewhere: Callable[[], bool] = config.client_id_set_elsewhere,
     ) -> None:
         super().__init__(None, Qt.WindowType.Dialog)
         self._open_url = open_url
+        self._set_elsewhere = set_elsewhere
+        self._usual_note = NO_SECRET
         self.setWindowTitle(TITLE)
         self.setMinimumWidth(460)
 
@@ -121,7 +128,10 @@ class SetupWindow(QWidget):
     def open(self) -> None:
         """Show the window in front with the Client ID box empty and focused."""
         self.client_id.clear()
-        self.note.setText(NO_SECRET)
+        # A developer's .env (or one next to the exe) wins over settings.json; say so here,
+        # or saving would seem to work while sign-in kept using the other Client ID.
+        self._usual_note = SET_ELSEWHERE if self._set_elsewhere() else NO_SECRET
+        self.note.setText(self._usual_note)
         self.show()
         self.raise_()
         self.activateWindow()
@@ -143,7 +153,7 @@ class SetupWindow(QWidget):
     def _on_text_changed(self, text: str) -> None:
         self.save_button.setEnabled(bool(text.strip()))
         if self.note.text() == INVALID:
-            self.note.setText(NO_SECRET)
+            self.note.setText(self._usual_note)
 
     def _copy_redirect(self) -> None:
         clipboard = QGuiApplication.clipboard()

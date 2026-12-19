@@ -28,6 +28,17 @@ def test_a_saved_choice_reads_back() -> None:
     assert not list(settings_file().parent.glob(".tmp-*"))  # the temp file was swapped in
 
 
+def test_a_file_saved_with_a_byte_order_mark_still_reads() -> None:
+    """Notepad's "UTF-8 with BOM" must not count as damaged and forget the Client ID."""
+    client_id = "0123456789abcdef0123456789abcdef"  # fake, in Spotify's 32-hex format
+    settings_file().parent.mkdir(parents=True, exist_ok=True)
+    settings_file().write_text(
+        f'{{"keep_date_added": true, "client_id": "{client_id}"}}', encoding="utf-8-sig"
+    )
+
+    assert settings.load() == Settings(keep_date_added=True, client_id=client_id)
+
+
 @pytest.mark.parametrize(
     "text",
     ["not json", "[]", '{"keep_date_added": "yes"}', '{"keep_date_added": 1}', ""],
