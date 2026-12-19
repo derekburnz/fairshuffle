@@ -2,6 +2,22 @@
 
 Every release of FairShuffle, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/). Each version is one milestone of the [roadmap](docs/planning/ROADMAP.md); the reasons behind each choice are in [`docs/planning/DECISIONS.md`](docs/planning/DECISIONS.md).
 
+## [1.0.1] - 2026-12-19
+
+Fixes from the full code review before release testing.
+
+### Fixed
+
+- Saving a new Client ID in the setup window while a browser sign-in is waiting now starts a new sign-in with the new ID; before, the old attempt kept waiting (#191).
+- When Spotify ends your sign-in while FairShuffle runs (after six months, or when access is removed), the menu now says so and offers "Sign in again" instead of still showing "Signed in as" (#191).
+- A Spotify app that was deleted or a Client ID Spotify no longer knows now opens setup instead of an endless "Try again" (#191).
+- "Start FairShuffle when I sign in to Windows" now follows the switch on Windows' own Startup apps page, and ticking it switches the entry back on there too (#193).
+- The "port in use" message says where to put another Redirect URI for an installed copy; the setup window says when a Client ID in the environment or a `.env` file wins over the one it saves; a settings file saved by Notepad with a byte order mark still reads (#195).
+
+### Security
+
+- The release workflow publishes only tags that point at a commit on main and never replaces a file already on a release (#197).
+
 ## [1.0.0] - 2026-12-18
 
 The first full release (M9, final project).
@@ -112,6 +128,7 @@ Creation (M1).
 - Rotating logs with tokens, codes, secrets and the home folder masked (#8).
 - CI on Windows (lint, type check, tests) and a secret scan on every pull request (#4).
 
+[1.0.1]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.0.1
 [1.0.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.0.0
 [0.9.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.9.0
 [0.7.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.7.0
