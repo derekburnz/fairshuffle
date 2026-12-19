@@ -223,3 +223,22 @@ def test_the_redirect_uri_for_the_setup_window_follows_the_settings(
     assert config.redirect_uri() == "http://127.0.0.1:8888/callback"
     monkeypatch.setenv(config.REDIRECT_URI_VARIABLE, "http://127.0.0.1:9000/cb")
     assert config.redirect_uri() == "http://127.0.0.1:9000/cb"
+
+
+def test_a_client_id_in_the_environment_counts_as_set_elsewhere(tmp_path: Path) -> None:
+    assert config.client_id_set_elsewhere(tmp_path / "missing.env")
+
+
+@pytest.mark.usefixtures("no_env_vars")
+@pytest.mark.parametrize(
+    ("text", "elsewhere"),
+    [
+        (f"SPOTIFY_CLIENT_ID={FILE_CLIENT_ID}\n", True),
+        (f"SPOTIFY_CLIENT_ID={config.PLACEHOLDER_CLIENT_ID}\n", False),
+        ("SPOTIFY_REDIRECT_URI=http://127.0.0.1:9000/cb\n", False),
+    ],
+)
+def test_a_client_id_in_an_env_file_counts_as_set_elsewhere(
+    tmp_path: Path, text: str, elsewhere: bool
+) -> None:
+    assert config.client_id_set_elsewhere(write_env(tmp_path, text)) is elsewhere

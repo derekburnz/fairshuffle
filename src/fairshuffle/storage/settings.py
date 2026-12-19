@@ -50,7 +50,8 @@ def load() -> Settings:
             return Settings()
         if path.stat().st_size > MAX_FILE_BYTES:
             raise ValueError("too big")
-        data: Any = json.loads(path.read_text(encoding="utf-8"))
+        # utf-8-sig also reads a file Notepad saved "with BOM", which plain utf-8 refuses.
+        data: Any = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict):
             raise ValueError("not an object")
     except OSError, ValueError, RecursionError:  # RecursionError: deeply nested JSON
