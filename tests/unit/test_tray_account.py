@@ -171,3 +171,18 @@ def test_without_an_account_the_menu_is_as_before(qapp: QApplication) -> None:
     icon = TrayIcon(quit_app=lambda: None)
 
     assert [action.text() for action in icon.menu.actions()] == ["&About FairShuffle", "", "&Quit"]
+
+
+def test_saving_the_setup_window_restarts_the_sign_in(
+    tray: TrayIcon, account: AccountController, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sign-in already waiting still has the old Client ID, so it must start over."""
+    calls: list[str] = []
+    monkeypatch.setattr(account, "restart_sign_in", lambda: calls.append("restart"))
+    monkeypatch.setattr(account, "sign_in", lambda: calls.append("sign_in"))
+    tray.show_setup()
+    assert tray.setup_window is not None
+
+    tray.setup_window.saved.emit()
+
+    assert calls == ["restart"]

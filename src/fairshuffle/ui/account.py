@@ -26,7 +26,7 @@ import requests
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
 from fairshuffle.auth.loopback import CallbackError, ListenerCancelled
-from fairshuffle.auth.oauth import SignInRequired, SpotifyAuth, TokenError
+from fairshuffle.auth.oauth import InvalidClient, SignInRequired, SpotifyAuth, TokenError
 from fairshuffle.auth.sign_in import BrowserNotOpened, BrowserSignIn
 from fairshuffle.auth.token_store import TokenStoreError, delete_refresh_token
 from fairshuffle.config import ConfigError, SpotifySettings, load_settings
@@ -44,6 +44,7 @@ PLAYBACK_SIGN_IN = (
     '"Allow playback control" in the menu. Shuffle and Undo work as before.'
 )
 SIGN_IN_CANCELLED = "The sign-in was cancelled, so FairShuffle is signed out. Sign in to carry on."
+SIGN_IN_ENDED = 'Spotify ended your sign-in. Pick "Sign in again" in the menu to carry on.'
 SHUTDOWN_WAIT_MS = 5000  # how long Quit waits for a Spotify task to wrap up
 
 
@@ -122,6 +123,9 @@ class AccountController(QObject):
     """Keeps track of the Spotify sign-in and does the work behind the tray's account items."""
 
     status_changed = Signal(object)  # an AccountStatus
+    # Emitted on a worker thread when Spotify ends the sign-in mid-run; Qt queues it over to the
+    # main thread, where _on_sign_in_ended checks it is about the current client.
+    _sign_in_ended = Signal(object)  # the SpotifyClient whose sign-in ended
 
     def __init__(
         self,
@@ -146,6 +150,8 @@ class AccountController(QObject):
         self._http: requests.Session | None = None
         self._sign_in: BrowserSignIn | None = None
         self._generation = 0
+        self._restart = False  # sign in again once the attempt under way has stopped
+        self._sign_in_ended.connect(self._on_sign_in_ended)
 
     @property
     def status(self) -> AccountStatus:
@@ -180,12 +186,25 @@ class AccountController(QObject):
             AccountState.SIGNING_IN, lambda: self._finish_sign_in(attempt, settings, http, old)
         )
 
+    def restart_sign_in(self) -> None:
+        """Sign in with the settings saved just now (a new Client ID from the setup window).
+
+        A browser sign-in already waiting still uses the old Client ID, so it is cancelled and a
+        new one starts as soon as it has stopped and let go of the listener's port.
+        """
+        if self._status.state is AccountState.SIGNING_IN and self._sign_in is not None:
+            self._restart = True
+            self._sign_in.cancel()
+            return
+        self.sign_in()
+
     def cancel_sign_in(self) -> None:
         if self._sign_in is not None:
             self._sign_in.cancel()
 
     def sign_out(self) -> None:
         """Forget the sign-in here and remove it from Credential Manager."""
+        self._restart = False
         self.cancel_sign_in()
         old = self._client  # a worker (a playlist load, say) may still be using it
         self._begin(AccountState.CHECKING, lambda: self._forget(old))
@@ -196,6 +215,7 @@ class AccountController(QObject):
         new refresh token."""
         self._stopping.set()
         self._generation += 1
+        self._restart = False
         self.cancel_sign_in()
         self._drop_client()
         if not self._wait_for_jobs(SHUTDOWN_WAIT_MS):
@@ -215,7 +235,23 @@ class AccountController(QObject):
             return
         self._sign_in = None
         self._client, self._http = outcome.client, outcome.http
+        if self._restart:
+            self._restart = False
+            # The cancelled attempt's own news ("cancelled", say) would only confuse: the new
+            # sign-in starts straight away, and it says how it went.
+            self._status = replace(outcome.status, message=None)
+            self.sign_in()
+            return
         self._set(outcome.status)
+
+    def _on_sign_in_ended(self, client: SpotifyClient) -> None:
+        """Spotify ended the sign-in while the app ran: say so and offer Sign in again."""
+        if client is not self._client:  # an old client, already replaced or signed out
+            return
+        log.info("Spotify ended the sign-in during this run")
+        self._generation += 1  # drops any account job still under way
+        self._drop_client()
+        self._set(AccountStatus(AccountState.SIGN_IN_AGAIN, message=SIGN_IN_ENDED))
 
     def _set(self, status: AccountStatus) -> None:
         self._status = status
@@ -242,6 +278,8 @@ class AccountController(QObject):
             auth = SpotifyAuth.from_store(http, settings)
         except SignInRequired:
             return _Outcome(AccountStatus(AccountState.SIGN_IN_AGAIN))
+        except InvalidClient as error:  # retrying can't help; a new Client ID can
+            return _Outcome(AccountStatus(AccountState.SETUP_NEEDED, message=str(error)))
         except (TokenError, TokenStoreError) as error:
             return _Outcome(AccountStatus(AccountState.UNAVAILABLE, message=str(error)))
         if auth is None:
@@ -302,6 +340,7 @@ class AccountController(QObject):
 
     def _signed_in(self, auth: SpotifyAuth, http: requests.Session, notify: bool) -> _Outcome:
         client = SpotifyClient(auth, sleep=self._pause)
+        auth.on_ended = lambda: self._sign_in_ended.emit(client)
         message = None
         try:
             name = display_name(client)
