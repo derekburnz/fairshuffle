@@ -1,19 +1,23 @@
 """The True Shuffle toggle behind the tray menu (M6, P6-04).
 
 The user listens to one of their playlists in the Spotify app as usual and ticks True Shuffle in
-FairShuffle's tray menu. shuffle/session.py then carries that playlist on in a fair random order
-in the Spotify app; unticking goes back to normal play. Like the account and shuffle controllers,
-anything that talks to Spotify runs on Qt's thread pool and reports back through a signal, and a
+FairShuffle's tray menu. shuffle/session.py then deals that playlist a fair random order, which
+takes over in the Spotify app when the song on now ends, so that song plays out untouched
+(V1-5); unticking goes back to normal play. Like the account and shuffle controllers, anything
+that talks to Spotify runs on Qt's thread pool and reports back through a signal, and a
 generation number drops a result that arrives after the user moved on.
 
-While it is on, a timer looks at Spotify once a minute. When the user has moved on to something
-else in Spotify, the toggle unticks itself, so the menu never claims a true shuffle that isn't
-playing.
+While it is on, a timer looks at Spotify every few seconds (WATCH_MS), and what it sees decides
+the next step (session.look()): a second timer is set for the end of the song playing out, a
+song that came on instead plays out in its place, and a playlist the user starts in Spotify gets
+a fresh fair order of its own (V1-6). Albums, podcasts and anything else are left alone, and the
+toggle stays on, waiting for the next playlist.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -33,13 +37,22 @@ from fairshuffle.ui.account import (
     run_in_thread_pool,
 )
 
-WATCH_MS = 60_000  # how often to check that our order is still what Spotify plays
+# How often to look at what Spotify plays while True Shuffle is on: often enough to catch a new
+# playlist within its first song. One small read each time, and only while the tick is on.
+WATCH_MS = 5_000
+# The hand over starts this long before the song playing out ends: it reads the player, then
+# waits on its worker until just before the end (session.PLAY_LEAD_MS).
+HAND_OVER_EARLY_MS = 4_000
 NEEDS_PLAYBACK_SIGN_IN = (
     'True Shuffle needs one more sign-in first: pick "Allow playback control" in the menu.'
 )
 NOT_SIGNED_IN = "Sign in to Spotify from the tray menu first."
 START_FAILED = "True Shuffle couldn't start"
 STOP_FAILED = "True Shuffle couldn't turn off"
+HAND_OVER_FAILED = "True Shuffle couldn't take over"
+ON = "True Shuffle is on"
+WAITING = "It takes over as soon as you play one of your playlists in Spotify."
+WAITING_FOR_YOURS = "It takes over when you play one of your own playlists."
 
 log = logging.getLogger(__name__)
 
@@ -66,8 +79,16 @@ class _Failed:
     message: str
 
 
+@dataclass(frozen=True)
+class _Waiting:
+    """Nothing to deal right now (session.NothingToPlay): True Shuffle stays on and waits."""
+
+    message: str
+    playlist_id: str | None = field(default=None, repr=False)
+
+
 class TrueShuffleController(QObject):
-    """Turns True Shuffle on and off for the playlist playing in the user's Spotify app."""
+    """Turns True Shuffle on and off, and keeps it following the user's playlists while on."""
 
     status_changed = Signal(object)  # a ToggleStatus
 
@@ -76,16 +97,23 @@ class TrueShuffleController(QObject):
         account: AccountController,
         runner: Runner = run_in_thread_pool,
         parent: QObject | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         super().__init__(parent)
         self._account = account
         self._run = runner
+        self._sleep = sleep  # the hand over's wait for the end of the song, on its worker
         self._status = ToggleStatus(ToggleState.OFF)
         self._session: true_shuffle.Session | None = None
         self._generation = 0
+        self._busy = False  # a look, a hand over or a fresh deal is under way on a worker
+        self._passed_over: str | None = None  # a playing playlist True Shuffle can't take
         self.watch_timer = QTimer(self)
         self.watch_timer.setInterval(WATCH_MS)
         self.watch_timer.timeout.connect(self._watch)
+        self.hand_over_timer = QTimer(self)
+        self.hand_over_timer.setSingleShot(True)
+        self.hand_over_timer.timeout.connect(self._hand_over)
         account.status_changed.connect(self._on_account_status)
 
     @property
@@ -94,7 +122,8 @@ class TrueShuffleController(QObject):
 
     @property
     def session(self) -> true_shuffle.Session | None:
-        """The true shuffle playing while the toggle is on; None otherwise."""
+        """The true shuffle dealt for the playlist on while the toggle is on; None otherwise,
+        and while it waits for one of the user's playlists."""
         return self._session
 
     def toggle(self, on: bool) -> None:
@@ -117,12 +146,13 @@ class TrueShuffleController(QObject):
                 ToggleStatus(ToggleState.OFF, NEEDS_PLAYBACK_SIGN_IN, START_FAILED, warning=True)
             )
             return
-        self._begin(ToggleState.STARTING, lambda: _guarded(lambda: true_shuffle.start(client)))
+        self._begin(ToggleState.STARTING, lambda: _dealt(lambda: true_shuffle.start(client)))
 
     def _stop(self) -> None:
         client, session = self._account.client, self._session
-        self.watch_timer.stop()
+        self._stop_timers()
         if client is None or session is None:
+            self._generation += 1  # a look or a hand over under way is dropped
             self._off()
             return
         self._begin(
@@ -131,6 +161,7 @@ class TrueShuffleController(QObject):
 
     def _begin(self, state: ToggleState, job: Callable[[], object]) -> None:
         self._generation += 1
+        self._busy = False
         generation = self._generation
         self._set(ToggleStatus(state))
         self._run(job, lambda result: self._done(generation, state, result))
@@ -145,38 +176,143 @@ class TrueShuffleController(QObject):
         if state is ToggleState.STOPPING:
             self._off(ToggleStatus(ToggleState.OFF))
             return
+        if isinstance(result, _Waiting):
+            self._passed_over = result.playlist_id
+            self._on(ToggleStatus(ToggleState.ON, _waiting_text(result), ON))
+            return
         if not isinstance(result, true_shuffle.Session):  # the job itself crashed; pool logged it
             self._off(ToggleStatus(ToggleState.OFF, UNEXPECTED, START_FAILED, warning=True))
             return
         self._session = result
+        self._on(ToggleStatus(ToggleState.ON, _started_text(result), ON))
+
+    def _on(self, status: ToggleStatus) -> None:
+        self._set(status)
         self.watch_timer.start()
-        self._set(ToggleStatus(ToggleState.ON, _started_text(result), "True Shuffle is on"))
+        self._watch()  # now, so a song that is nearly over still hands over on time
+
+    # While on: look, hand over, follow a new playlist ------------------------------------------
 
     def _watch(self) -> None:
-        """Untick when Spotify has moved on from our order. A failed look changes nothing."""
+        """Look at what Spotify plays. A failed look changes nothing."""
         client, session = self._account.client, self._session
-        if client is None or session is None or self._status.state is not ToggleState.ON:
+        if client is None or self._status.state is not ToggleState.ON or self._busy:
             return
+        self._busy = True
         generation = self._generation
+        self._run(lambda: _look(client, session), lambda seen: self._looked(generation, seen))
+
+    def _looked(self, generation: int, seen: object) -> None:
+        if generation != self._generation:
+            return
+        self._busy = False
+        if isinstance(seen, true_shuffle.Look):
+            self._act(seen)
+
+    def _act(self, seen: true_shuffle.Look) -> None:
+        kind = seen.seen
+        if kind is true_shuffle.Seen.SONG_CHANGED and self._session is not None:
+            self._session = true_shuffle.adopt(self._session, seen.song)
+            log.info("Another song came on before the hand over; it plays out instead")
+            if self._session.handed_over:  # it was the last one left: nothing to hand over
+                kind = true_shuffle.Seen.OURS
+        if kind in (true_shuffle.Seen.PLAYING_OUT, true_shuffle.Seen.SONG_CHANGED):
+            self._arm(seen.ms_left)
+            return
+        self.hand_over_timer.stop()
+        if kind is true_shuffle.Seen.NEW_PLAYLIST and seen.playlist_id != self._passed_over:
+            self._deal_new(seen.playlist_id)
+        elif kind is true_shuffle.Seen.OTHER:
+            self._passed_over = None  # coming back to that playlist later tries it again
+
+    def _arm(self, ms_left: int | None) -> None:
+        """Set the hand over for the end of the song playing out; paused, it waits."""
+        if ms_left is None:
+            self.hand_over_timer.stop()
+            return
+        self.hand_over_timer.start(max(0, ms_left - HAND_OVER_EARLY_MS))
+
+    def _hand_over(self) -> None:
+        client, session = self._account.client, self._session
+        if (
+            client is None
+            or session is None
+            or session.handed_over
+            or self._status.state is not ToggleState.ON
+        ):
+            return
+        if self._busy:  # a look is under way; its answer sets the timer again
+            return
+        self._busy = True
+        generation = self._generation
+
+        def wanted() -> bool:
+            return generation == self._generation
+
+        sleep = self._sleep
         self._run(
-            lambda: _still_ours(client, session),
-            lambda ours: self._watched(generation, ours),
+            lambda: _guarded(
+                lambda: true_shuffle.hand_over(client, session, sleep=sleep, still_wanted=wanted)
+            ),
+            lambda result: self._handed_over(generation, result),
         )
 
-    def _watched(self, generation: int, ours: object) -> None:
-        if generation != self._generation or ours is not False:
+    def _handed_over(self, generation: int, result: object) -> None:
+        if generation != self._generation:
             return
-        log.info("Spotify moved on from the true shuffle order; True Shuffle is off")
-        self._off()
+        self._busy = False
+        if isinstance(result, true_shuffle.Session):
+            self._session = result
+            return
+        if isinstance(result, true_shuffle.Look):
+            self._act(result)
+            return
+        message = result.message if isinstance(result, _Failed) else UNEXPECTED
+        self._off(ToggleStatus(ToggleState.OFF, message, HAND_OVER_FAILED, warning=True))
+
+    def _deal_new(self, playlist_id: str | None) -> None:
+        """The user started a playlist in Spotify while True Shuffle is on: deal it a fair
+        order of its own, which takes over when its first song ends."""
+        client, previous = self._account.client, self._session
+        if client is None:  # pragma: no cover  # only called after a look with a client
+            return
+        self._busy = True
+        generation = self._generation
+        log.info("A playlist started while True Shuffle is on; dealing it a fair order")
+        self._run(
+            lambda: _dealt(lambda: true_shuffle.start(client, previous=previous)),
+            lambda result: self._dealt_new(generation, playlist_id, result),
+        )
+
+    def _dealt_new(self, generation: int, playlist_id: str | None, result: object) -> None:
+        if generation != self._generation:
+            return
+        self._busy = False
+        if isinstance(result, true_shuffle.Session):
+            self._session = result
+            self._set(ToggleStatus(ToggleState.ON, _started_text(result), ON))
+            self._watch()
+            return
+        self._passed_over = playlist_id  # not again while it plays; the toast says why once
+        if isinstance(result, _Waiting):
+            self._set(ToggleStatus(ToggleState.ON, _waiting_text(result), ON))
+        elif isinstance(result, _Failed):
+            self._set(ToggleStatus(ToggleState.ON, result.message, START_FAILED, warning=True))
 
     def _on_account_status(self, status: AccountStatus) -> None:
         if status.state is not AccountState.SIGNED_IN and self._status.state is not ToggleState.OFF:
             self._generation += 1  # a start or stop under way loses its client anyway
             self._off()
 
-    def _off(self, status: ToggleStatus | None = None) -> None:
+    def _stop_timers(self) -> None:
         self.watch_timer.stop()
+        self.hand_over_timer.stop()
+
+    def _off(self, status: ToggleStatus | None = None) -> None:
+        self._stop_timers()
         self._session = None
+        self._passed_over = None
+        self._busy = False
         self._set(status or ToggleStatus(ToggleState.OFF))
 
     def _set(self, status: ToggleStatus) -> None:
@@ -197,24 +333,42 @@ def _guarded(work: Callable[[], object]) -> object:
         return _Failed(UNEXPECTED)
 
 
-def _still_ours(client: SpotifyClient, session: true_shuffle.Session) -> bool | None:
-    """True or False once Spotify says what it plays; None when it couldn't be asked."""
+def _dealt(work: Callable[[], object]) -> object:
+    """Like _guarded, but nothing to deal yet is a wait, not a failure."""
+
+    def attempt() -> object:
+        try:
+            return work()
+        except true_shuffle.NothingToPlay as nothing:
+            return _Waiting(str(nothing), nothing.playlist_id)
+
+    return _guarded(attempt)
+
+
+def _look(client: SpotifyClient, session: true_shuffle.Session | None) -> true_shuffle.Look | None:
+    """What Spotify plays, sorted by session.look(); None when Spotify couldn't be asked."""
     try:
         state = player.playback_state(client)
     except SpotifyError:
         return None
-    return true_shuffle.is_ours(state, session)
+    return true_shuffle.look(state, session)
+
+
+def _waiting_text(waiting: _Waiting) -> str:
+    if waiting.playlist_id is None:
+        return WAITING
+    return f"{waiting.message} {WAITING_FOR_YOURS}"
 
 
 def _started_text(session: true_shuffle.Session) -> str:
     songs = len(session.order)
     text = (
-        f"{songs} {'song' if songs == 1 else 'songs'} in a fair random order. Next and Previous "
-        "in Spotify follow it."
+        f"{songs} {'song' if songs == 1 else 'songs'} in a fair random order, from the end of "
+        "the song playing now. Next and Previous in Spotify follow it from then."
     )
     if session.left_for_later:
         text += (
-            f" The other {session.left_for_later} wait for next time: tick True Shuffle again "
+            f" The other {session.left_for_later} wait for next time: start the playlist again "
             "for a fresh pick."
         )
     if session.skipped:
@@ -222,6 +376,4 @@ def _started_text(session: true_shuffle.Session) -> str:
             f" {session.skipped} local or unavailable "
             f"{'song was' if session.skipped == 1 else 'songs were'} left out."
         )
-    if not session.confirmed:
-        text += " Spotify hasn't confirmed it yet; if another order plays, tick True Shuffle again."
     return text

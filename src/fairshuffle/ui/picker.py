@@ -91,7 +91,7 @@ TRUE_SHUFFLE_TIP = (
 TRUE_SHUFFLE_TEXT = {  # the word beside the switch, then the line under the title
     ToggleState.OFF: ("Off", "Spotify plays as normal."),
     ToggleState.STARTING: ("On", "Turning on\u2026"),
-    ToggleState.ON: ("On", "Spotify plays what's on in a fair random order."),
+    ToggleState.ON: ("On", "Your playlists play in a fair random order."),
     ToggleState.STOPPING: ("Off", "Turning off\u2026"),
 }
 ACCENT_TEXT_SWITCH = 140  # an accent at least this light gets black text, a darker one white
