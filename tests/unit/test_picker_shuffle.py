@@ -527,44 +527,35 @@ def test_progress_updates_keep_the_start_time(
 # Open in Spotify (#174)
 
 
-def test_open_in_spotify_shows_after_a_finished_shuffle_for_that_playlist(
+def test_open_in_spotify_opens_any_selected_playlist(
     picker: PlaylistPicker, jobs: HeldJobs, runs: Runs
 ) -> None:
     opened: list[str] = []
     picker._open = lambda playlist_id: opened.append(playlist_id) or True
-    assert picker.open_button.isHidden()
-
-    picker.shuffle_button.click()
-    assert picker.open_button.isHidden()  # not while it runs
-    back_up()
-    jobs.release()
-
     assert not picker.open_button.isHidden()
+    assert picker.open_button.isEnabled()  # never shuffled, still opens (V1-8)
+
     picker.open_button.click()
-    assert opened == ["fakeplaylist1"]
-
     picker.list.setCurrentIndex(picker.filtered.index(1, 0))  # another playlist
-    assert picker.open_button.isHidden()
+    picker.open_button.click()
+
+    assert opened == ["fakeplaylist1", "fakeplaylist2"]
 
 
-def test_open_in_spotify_stays_hidden_when_the_shuffle_did_not_finish(
-    picker: PlaylistPicker, jobs: HeldJobs, runs: Runs, dialogs: Dialogs
+def test_open_in_spotify_waits_while_a_shuffle_runs(
+    picker: PlaylistPicker, jobs: HeldJobs, runs: Runs
 ) -> None:
-    runs.answer(Outcome(Result.FAILED, changed=False, message="Spotify is busy."))
-
     picker.shuffle_button.click()
-    jobs.release()
+    assert not picker.open_button.isEnabled()  # its order is half written
 
-    assert picker.open_button.isHidden()
+    jobs.release()
+    assert picker.open_button.isEnabled()
 
 
 def test_a_link_spotify_wont_open_says_so(
     picker: PlaylistPicker, jobs: HeldJobs, runs: Runs
 ) -> None:
     picker._open = lambda _playlist_id: False
-    picker.shuffle_button.click()
-    back_up()
-    jobs.release()
 
     picker.open_button.click()
 
@@ -572,12 +563,11 @@ def test_a_link_spotify_wont_open_says_so(
 
 
 def test_every_button_shows_its_whole_label_with_open_in_spotify_on_show(
-    qtbot: QtBot, picker: PlaylistPicker, jobs: HeldJobs, runs: Runs
+    qtbot: QtBot, picker: PlaylistPicker
 ) -> None:
     picker.show()
-    picker.shuffle_button.click()
     back_up()
-    jobs.release()
+    picker._update_buttons()  # Undo on too
     picker.resize(1, picker.height())  # as narrow as the user can drag it
     qtbot.wait(10)
 
