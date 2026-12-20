@@ -59,25 +59,27 @@ def test_the_panel_sits_right_of_the_list_and_shows_by_default(picker: PlaylistP
     assert picker.now_playing_button.isChecked()
     assert panel.isVisible()
     assert panel.x() > picker.list.x() + picker.list.width()
-    assert picker.width() == WINDOW_SIZE.width() + PANEL_WIDTH + PANEL_GAP
+    # The list column keeps at least its own width (wider on Windows, where the buttons need it).
+    assert picker.width() >= WINDOW_SIZE.width() + PANEL_WIDTH + PANEL_GAP
 
 
 def test_the_button_hides_the_panel_and_narrows_the_window(
     picker: PlaylistPicker, controller: NowPlayingController
 ) -> None:
     assert picker.now_playing_button is not None and picker.now_playing is not None
+    with_panel = picker.width()
 
     picker.now_playing_button.click()
 
     assert not picker.now_playing.isVisible()
-    assert picker.width() == WINDOW_SIZE.width()
+    assert picker.width() == with_panel - PANEL_WIDTH - PANEL_GAP
     assert not settings.load().show_now_playing
     assert not controller.watching
 
     picker.now_playing_button.click()
 
     assert picker.now_playing.isVisible()
-    assert picker.width() == WINDOW_SIZE.width() + PANEL_WIDTH + PANEL_GAP
+    assert picker.width() == with_panel
     assert settings.load().show_now_playing
 
 
@@ -92,8 +94,11 @@ def test_a_hidden_panel_stays_hidden_next_time(
     assert window.now_playing is not None and window.now_playing_button is not None
     assert not window.now_playing.isVisible()
     assert not window.now_playing_button.isChecked()
-    assert window.width() == WINDOW_SIZE.width()
+    plain = make_picker(qtbot, account, None)  # the same window with no panel at all
+    plain.show()
+    assert window.width() == plain.width()
     window.hide()
+    plain.hide()
 
 
 def test_without_a_controller_there_is_no_panel_or_button(
