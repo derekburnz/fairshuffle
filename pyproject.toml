@@ -7,7 +7,7 @@
 
 [project]
 name = "fairshuffle"
-version = "1.1.0"
+version = "1.2.0"
 description = "A Windows tray app that gives a Spotify playlist a true Fisher-Yates shuffle."
 readme = "README.md"
 license = "MIT"
