@@ -417,6 +417,26 @@ def test_a_hand_over_too_early_sets_the_timer_again(
     assert toggle.session is not None and not toggle.session.handed_over
 
 
+def test_while_queued_songs_are_still_to_come_no_hand_over_is_set(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.start_result = session(queued=("spotify:track:fakesong4", "spotify:track:fakesong5"))
+    sessions.seen = Look(Seen.SONG_CHANGED, song="spotify:track:fakesong4", ms_left=3_000)
+
+    turned_on(toggle, jobs)
+
+    assert toggle.session is not None
+    assert toggle.session.queued == ("spotify:track:fakesong5",)
+    assert not toggle.hand_over_timer.isActive()  # the last queued song hands over
+
+    sessions.seen = Look(Seen.SONG_CHANGED, song="spotify:track:fakesong5", ms_left=3_000)
+    toggle.watch_timer.timeout.emit()
+    settle(jobs)
+
+    assert toggle.session.queued == ()
+    assert toggle.hand_over_timer.isActive()
+
+
 def test_a_song_that_comes_on_first_plays_out_instead(
     toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
 ) -> None:
@@ -595,6 +615,11 @@ def test_signing_out_turns_it_off_and_drops_a_late_result(
         ({"left_for_later": 700}, "The other 700 wait for next time: start the playlist again"),
         ({"skipped": 1}, "1 local or unavailable song was left out"),
         ({"skipped": 3}, "3 local or unavailable songs were left out"),
+        (
+            {"queued": ("spotify:track:fakesong4",) * 10},
+            "12 songs in a fair random order, from the end of the song playing now. The first 10 "
+            "are in Spotify's queue already",
+        ),
     ],
 )
 def test_the_on_message_says_what_happened(changes: dict[str, Any], expected: str) -> None:

@@ -8,10 +8,11 @@ that talks to Spotify runs on Qt's thread pool and reports back through a signal
 generation number drops a result that arrives after the user moved on.
 
 While it is on, a timer looks at Spotify every few seconds (WATCH_MS), and what it sees decides
-the next step (session.look()): a second timer is set for the end of the song playing out, a
-song that came on instead plays out in its place, and a playlist the user starts in Spotify gets
-a fresh fair order of its own (V1-6). Albums, podcasts and anything else are left alone, and the
-toggle stays on, waiting for the next playlist.
+the next step (session.look()). The first few songs of the order already sit in Spotify's queue
+(V1-11); a second timer is set for the end of the last of them, a song that came on instead
+plays out in its place, and a playlist the user starts in Spotify gets a fresh fair order of its
+own (V1-6). Albums, podcasts and anything else are left alone, and the toggle stays on, waiting
+for the next playlist.
 """
 
 from __future__ import annotations
@@ -217,7 +218,8 @@ class TrueShuffleController(QObject):
             if self._session.handed_over:  # it was the last one left: nothing to hand over
                 kind = true_shuffle.Seen.OURS
         if kind in (true_shuffle.Seen.PLAYING_OUT, true_shuffle.Seen.SONG_CHANGED):
-            self._arm(seen.ms_left)
+            queue_left = self._session is not None and bool(self._session.queued)
+            self._arm(None if queue_left else seen.ms_left)  # the last queued song hands over
             return
         self.hand_over_timer.stop()
         if kind is true_shuffle.Seen.NEW_PLAYLIST and seen.playlist_id != self._passed_over:
@@ -361,11 +363,18 @@ def _waiting_text(waiting: _Waiting) -> str:
 
 
 def _started_text(session: true_shuffle.Session) -> str:
-    songs = len(session.order)
+    songs = len(session.order) + len(session.queued)
     text = (
         f"{songs} {'song' if songs == 1 else 'songs'} in a fair random order, from the end of "
-        "the song playing now. Next and Previous in Spotify follow it from then."
+        "the song playing now."
     )
+    if session.queued:
+        text += (
+            f" The first {len(session.queued)} are in Spotify's queue already, so Up next and "
+            "Next follow the fair order straight away."
+        )
+    else:
+        text += " Next and Previous in Spotify follow it from then."
     if session.left_for_later:
         text += (
             f" The other {session.left_for_later} wait for next time: start the playlist again "

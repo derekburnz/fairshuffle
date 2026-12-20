@@ -11,12 +11,14 @@ Spotify app forwards along it on its own.
 
 The song on now is never cut (V1-5, Derek's pick on 2026-12-20). Spotify starts a song list at
 0 s whatever position_ms says (live test run 5, #160), so handing the list over mid song made
-the song jump back to the start and then forward again. Instead start() only deals the order
-and turns Spotify's shuffle off, which the song playing doesn't notice; the song plays out in
-its playlist, and hand_over() sends the list just before it ends (ui/true_shuffle.py times it).
-If the song changes first (the user pressed Next, or the hand over came a moment late), the new
-song plays out instead: adopt(). Like a make-before-break cutover, the old path carries traffic
-until the new one takes over at a clean boundary.
+the song jump back to the start and then forward again. Instead start() deals the order, turns
+Spotify's shuffle off and puts the first QUEUE_AHEAD songs of it in the user's queue (V1-11), none
+of which the song playing notices: Spotify's Up next and its Next button follow the fair order
+at once. When the last queued song is about to end, hand_over() sends the rest as a song list
+(ui/true_shuffle.py times it). Spotify adds one song per request and can't take songs out of the
+queue again, so only a few are queued. If another song comes on first (the user picked one), it
+plays out instead: adopt(). Like a make-before-break cutover, the old path carries traffic until
+the new one takes over at a clean boundary.
 
 While True Shuffle is on, look() sorts what Spotify plays into what to do next: our order is on,
 the song before the hand over is still playing out, the user started a playlist (the toggle
@@ -63,6 +65,9 @@ CHECK_WAITS = (0.5, 1.0, 2.0)  # seconds waited around those reads (the last one
 PLAY_LEAD_MS = 300
 # hand_over() plays only when the song has at most this long left; otherwise it is too early.
 HAND_OVER_WINDOW_MS = 6_000
+# Songs of the fair order put in Spotify's queue straight away (V1-11): one request each, and
+# they stay queued if the user unticks or switches playlist, so only a few.
+QUEUE_AHEAD = 10
 
 log = logging.getLogger(__name__)
 
@@ -92,13 +97,14 @@ class Session:
     """A true shuffle for one playlist. Until handed_over it waits for the song on to end."""
 
     source_id: str = field(repr=False)  # the playlist that was playing when it started
-    order: tuple[str, ...] = field(repr=False)  # the songs to hand to Spotify, in play order
+    order: tuple[str, ...] = field(repr=False)  # the songs handed over after the queued ones
     original: tuple[str | None, ...] = field(repr=False)  # the source playlist's items, in order
     skipped: int  # local files and unavailable songs left out of the order
     left_for_later: int  # playable songs past MAX_SONGS, not in this round
     shuffle_was_on: bool  # Spotify's own shuffle before True Shuffle, put back by stop()
     device_id: str | None = field(repr=False)
     waiting_on: str | None = field(default=None, repr=False)  # the song playing out first
+    queued: tuple[str, ...] = field(default=(), repr=False)  # in Spotify's queue, not yet heard
     handed_over: bool = False  # Spotify plays our order now
     confirmed: bool = False  # Spotify reported our order playing right after the hand over
 
@@ -163,13 +169,34 @@ def start(
         return replace(session, handed_over=True, confirmed=True)
     if shuffle_on:
         player.set_shuffle(client, False, device.id)
+    queued = _queue_ahead(client, order[: min(QUEUE_AHEAD, len(order) - 1)], device.id)
+    session = replace(session, order=tuple(order[len(queued) :]), queued=tuple(queued))
     log.info(
-        "True shuffle dealt: %d songs after the one on, %d left out, %d for later",
+        "True shuffle dealt: %d songs after the one on (%d queued now), %d left out, %d for later",
         len(order),
+        len(queued),
         session.skipped,
         session.left_for_later,
     )
     return session
+
+
+def _queue_ahead(client: SpotifyClient, songs: Sequence[str], device_id: str | None) -> list[str]:
+    """Put songs in Spotify's queue, in order, and return the ones it took. A refusal stops the
+    queueing but not True Shuffle: the songs not queued are handed over with the rest."""
+    queued: list[str] = []
+    for song in songs:
+        try:
+            player.add_to_queue(client, song, device_id)
+        except SpotifyError as error:
+            log.warning(
+                "Spotify didn't take a song for its queue (%s); %d queued",
+                type(error).__name__,
+                len(queued),
+            )
+            break
+        queued.append(song)
+    return queued
 
 
 def look(state: player.PlaybackState | None, session: Session | None) -> Look:
@@ -180,22 +207,30 @@ def look(state: player.PlaybackState | None, session: Session | None) -> Look:
             return Look(Seen.OURS)
         if not session.handed_over and playlist_id == session.source_id:
             song = _song(state)
-            seen = Seen.PLAYING_OUT if song == session.waiting_on else Seen.SONG_CHANGED
-            return Look(seen, song=song, ms_left=_ms_left(state))
+            if song == session.waiting_on:
+                # Queued songs still to come: the hand over waits for the last of them.
+                ms_left = None if session.queued else _ms_left(state)
+                return Look(Seen.PLAYING_OUT, song=song, ms_left=ms_left)
+            return Look(Seen.SONG_CHANGED, song=song, ms_left=_ms_left(state))
     if playlist_id is not None:
         return Look(Seen.NEW_PLAYLIST, playlist_id=playlist_id)
     return Look(Seen.OTHER)
 
 
 def adopt(session: Session, song: str | None) -> Session:
-    """Before the hand over, another song of the playlist came on: it plays out instead, and is
-    taken out of the order (one copy) so it doesn't come round again this time."""
-    order = list(session.order)
-    if song in order:
+    """Before the hand over, another song came on, and it plays out now. A queued song coming on
+    is Spotify working through the queue: it and any queued before it (skipped) are done. Any
+    other song (the user picked it) is taken out of the order, one copy, so it doesn't come round
+    again this time."""
+    queued, order = list(session.queued), list(session.order)
+    if song in queued:
+        queued = queued[queued.index(song) + 1 :]
+    elif song in order:
         order.remove(song)
-    if not order:
-        return replace(session, order=(), waiting_on=song, handed_over=True, confirmed=True)
-    return replace(session, order=tuple(order), waiting_on=song)
+    adopted = replace(session, order=tuple(order), queued=tuple(queued), waiting_on=song)
+    if not order:  # nothing left to hand over: the queue plays out what is left
+        return replace(adopted, handed_over=True, confirmed=True)
+    return adopted
 
 
 def hand_over(

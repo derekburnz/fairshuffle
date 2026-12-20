@@ -10,7 +10,11 @@ playlist context reads the fake playlist's songs. It serves:
 - GET /me/player/devices: every device;
 - PUT /me/player/shuffle?state=true|false, PUT /me/player/play (context_uri with
   offset.position, or uris, or no body to resume), PUT /me/player/pause, PUT /me/player/seek,
-  POST /me/player/next and POST /me/player/previous: 204.
+  POST /me/player/queue?uri=..., POST /me/player/next and POST /me/player/previous: 204;
+- GET /me/player/queue: currently_playing and queue (the user's queue only).
+
+Like Spotify, songs in the user's queue play before the rest of the context (or song list), the
+context stays the same while they play, and a play keeps the queue.
 
 Where the docs are silent, the fake copies what the API is known to send and says so: a command
 with no active device answers 404 NO_ACTIVE_DEVICE, a free account 403 PREMIUM_REQUIRED, a
@@ -84,6 +88,8 @@ class FakePlayer:
     context_uri: str | None = None
     order: list[str] = field(default_factory=list)  # what plays, in the order it plays
     position: int = 0
+    queue: list[str] = field(default_factory=list)  # the user's queue, next first
+    from_queue: str | None = None  # the queued song playing now, if one is
     progress_ms: int = 0
     calls: list[PlayerCall] = field(default_factory=list)
     # Called after each GET /me/player is answered, with how many have been answered so far:
@@ -107,6 +113,8 @@ class FakePlayer:
 
     @property
     def current(self) -> str | None:
+        if self.from_queue is not None:
+            return self.from_queue
         return self.order[self.position] if 0 <= self.position < len(self.order) else None
 
     def commands(self) -> list[PlayerCall]:
@@ -137,6 +145,14 @@ class FakePlayer:
             if self.after_state_read is not None:
                 self.after_state_read(self._state_reads)
             return reply
+        if method == "GET" and rest == "/queue":
+            return _ok(
+                200,
+                {
+                    "currently_playing": _track(self.current) if self.current else None,
+                    "queue": [_track(song) for song in self.queue],
+                },
+            )
         if method == "GET" and rest == "/devices":
             return _ok(200, {"devices": [_device_json(device) for device in self.devices]})
         if method == "GET":
@@ -192,6 +208,12 @@ class FakePlayer:
                 return _error(400, "Invalid position_ms")
             self.progress_ms = int(position)
             return _done()
+        if method == "POST" and rest == "/queue":
+            uri = call.query.get("uri", [""])[0]
+            if not uri.startswith(("spotify:track:", "spotify:episode:")):
+                return _error(400, "Invalid uri")
+            self.queue.append(uri)
+            return _done()
         if method == "POST" and rest in ("/next", "/previous"):
             self._skip(1 if rest == "/next" else -1)
             return _done()
@@ -220,7 +242,7 @@ class FakePlayer:
         start = offset.get("position", 0) if isinstance(offset, dict) else 0
         if self.shuffle:  # Spotify's own shuffle: anything but the order asked for
             tracks = list(reversed(tracks))
-        self.order, self.position = tracks, start
+        self.order, self.position, self.from_queue = tracks, start, None
         position_ms = body.get("position_ms", 0)
         if uris is not None and self.uris_ignore_position:
             position_ms = 0
@@ -229,6 +251,15 @@ class FakePlayer:
         return _done()
 
     def _skip(self, step: int) -> None:
+        if step > 0 and self.queue:  # the user's queue comes first; the context waits
+            self.from_queue = self.queue.pop(0)
+            self.progress_ms = 0
+            return
+        if self.from_queue is not None:
+            self.from_queue = None
+            if step < 0:  # back to the context song from before the queue
+                self.progress_ms = 0
+                return
         self.position = max(0, self.position + step)
         self.progress_ms = 0
         if self.current is None:  # past the end with repeat off: playback stops
@@ -240,16 +271,7 @@ class FakePlayer:
         if device is None:
             return 204, {}, ""
         current = self.current
-        item = None
-        if current is not None:
-            item = {
-                "type": "track",
-                "uri": current,
-                "name": f"Song {current.rsplit(':', 1)[-1]}",
-                "duration_ms": 180_000,
-                "artists": [{"name": "Fake Artist"}],
-                "album": {"images": [{"url": "https://i.scdn.co/image/fake-cover", "width": 640}]},
-            }
+        item = _track(current) if current is not None else None
         context = None
         if self.context_uri:
             shown = self.context_format.format(
@@ -269,6 +291,17 @@ class FakePlayer:
                 "currently_playing_type": "track" if item else "unknown",
             },
         )
+
+
+def _track(uri: str) -> dict[str, Any]:
+    return {
+        "type": "track",
+        "uri": uri,
+        "name": f"Song {uri.rsplit(':', 1)[-1]}",
+        "duration_ms": 180_000,
+        "artists": [{"name": "Fake Artist"}],
+        "album": {"images": [{"url": "https://i.scdn.co/image/fake-cover", "width": 640}]},
+    }
 
 
 def _device_json(device: FakeDevice) -> dict[str, Any]:

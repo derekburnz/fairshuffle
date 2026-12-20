@@ -6,10 +6,11 @@ that PC for a minute or two. Steps, each printed with PASS or FAIL:
 
 1. Spotify plays "Shuffle Test" with its own shuffle on, partway into a song (set up by the
    script, as a user would have it).
-2. True Shuffle is ticked through the app's own TrueShuffleController: shuffle off, and the
-   song on carries on in the playlist, untouched, with no jump back (V1-5). The script then
-   jumps near the song's end so the hand over comes soon: a song list then plays with no
-   context, from our first song.
+2. True Shuffle is ticked through the app's own TrueShuffleController: shuffle off, the song on
+   carries on in the playlist, untouched, with no jump back (V1-5), and Spotify's Up next starts
+   with the first fair picks (V1-11). The script then presses Next through the queued songs and
+   jumps near the end of the last one so the hand over comes soon: a song list then plays with
+   no context, from the first song after the queued ones.
 3. Next, Next, Previous, Pause and Resume in Spotify follow our order.
 4. Untick: Spotify's shuffle is back on and "Shuffle Test" plays from the song that was on.
 5. Tick again, let it hand over, then start the playlist again from Spotify while it is on: True
@@ -217,8 +218,22 @@ def live_check(
             progress is not None and progress >= at_before,
             f"{at_before / 1000:.0f} s before, {(progress or 0) / 1000:.0f} s after",
         )
-        report.check("It is left out of our order", on_before not in session.order)
+        report.check(
+            "It is left out of our order",
+            on_before not in session.order and on_before not in session.queued,
+        )
+        up_next = queued_songs(client)
+        report.check(
+            "Up next starts with our fair picks (V1-11)",
+            bool(session.queued) and up_next[: len(session.queued)] == list(session.queued),
+            f"{len(session.queued)} queued",
+        )
+        first_queued = session.queued[0] if session.queued else None
         handed = hand_over_soon(client, toggle, device.id, sleep)
+        report.check(
+            "Next played the queued songs, then the hand over",
+            first_queued is not None and handed,
+        )
         session = toggle.session
         if session is None:
             raise Stop("True Shuffle went off before its hand over, so the rest can't run.")
@@ -289,6 +304,9 @@ def live_check(
             "The song started in Spotify plays on, untouched",
             state is not None and state.context_uri == context and song(state) == restarted,
         )
+        # Spotify can't take songs out of its queue, so play the fresh picks through before
+        # unticking: step 7 needs an empty queue.
+        hand_over_soon(client, toggle, device.id, sleep)
         toggle.toggle(False)
 
         emit("6. What Spotify sends back now (reason codes are undocumented)")
@@ -361,8 +379,16 @@ def hand_over_soon(
     device_id: str | None,
     sleep: Callable[[float], None],
 ) -> bool:
-    """Jump near the end of the song playing out, then let the toggle's own look and hand over
-    run (their timers, fired now: the script has no event loop). True once it handed over."""
+    """Skip through the queued songs with Next, jump near the end of the last of them, then let
+    the toggle's own look and hand over run (their timers, fired now: the script has no event
+    loop). True once it handed over."""
+    for _ in range(true_shuffle.QUEUE_AHEAD + 1):
+        session = toggle.session
+        if session is None or not session.queued:
+            break
+        player.next_track(client, device_id)
+        sleep(SETTLE)
+        toggle.watch_timer.timeout.emit()  # sees the queued song on and counts it as heard
     state = player.playback_state(client)
     duration = state.item.duration_ms if state is not None and state.item is not None else None
     if duration is None:
@@ -373,6 +399,18 @@ def hand_over_soon(
     toggle.hand_over_timer.timeout.emit()  # and fire it now; it waits for the end itself
     session = toggle.session
     return session is not None and session.handed_over
+
+
+def queued_songs(client: SpotifyClient) -> list[str]:
+    """The URIs in the user's queue (GET /me/player/queue), next first. Compared, never printed."""
+    try:
+        data = client.get("/me/player/queue")
+    except SpotifyError:
+        return []
+    queue = data.get("queue") if isinstance(data, dict) else None
+    if not isinstance(queue, list):
+        return []
+    return [str(item.get("uri")) for item in queue if isinstance(item, dict)]
 
 
 def player_picture(client: SpotifyClient, context: str) -> str:
