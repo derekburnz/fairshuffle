@@ -67,6 +67,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fairshuffle import __version__
 from fairshuffle.shuffle.runner import Mode, Result
 from fairshuffle.spotify.models import Playlist
 from fairshuffle.storage import settings
@@ -127,6 +128,7 @@ COVER_SIZE = 40  # pixels: the cover drawn at the start of each row (V1-2, V1-3)
 COVER_RADIUS = 4  # Spotify's design rules: round cover corners 4 pixels on small screens
 LOGO_WIDTH = 70  # the smallest the Spotify logo may be drawn (spotify_logo.MIN_WIDTH)
 LOGO_TIP = "Covers and playlists from Spotify. Click to open the selected playlist in Spotify."
+UPDATES_TIP = "See whether a newer FairShuffle is out, and install it from here."
 NOW_PLAYING_TIP = "Show or hide what Spotify is playing, with pause, skip and the songs up next."
 PANEL_GAP = 1  # the line between the list and the now playing panel
 
@@ -385,6 +387,7 @@ class PlaylistPicker(QWidget):
         true_shuffle: TrueShuffleController | None = None,
         now_playing: NowPlayingController | None = None,
         now_playing_panel: NowPlayingPanel | None = None,
+        check_for_updates: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self._account = account
@@ -523,6 +526,24 @@ class PlaylistPicker(QWidget):
         layout.addLayout(status_row)
         layout.addWidget(self.progress_bar)
         layout.addLayout(buttons)
+        # The version and a Check for updates link at the foot of the window, the same as the
+        # tray menu item (V1-13), so an update is easy to find and to confirm afterwards.
+        self.version_label = QLabel(f"FairShuffle {__version__}")
+        self.version_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.version_label.setEnabled(False)  # drawn dimmer, as secondary text
+        self.updates_button: QPushButton | None = None
+        footer = QHBoxLayout()
+        footer.addWidget(self.version_label)
+        footer.addStretch()
+        if check_for_updates is not None:
+            self.updates_button = QPushButton("Chec&k for updates")
+            self.updates_button.setFlat(True)
+            self.updates_button.setStyleSheet("QPushButton { color: palette(link); }")
+            self.updates_button.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.updates_button.setToolTip(UPDATES_TIP)
+            self.updates_button.clicked.connect(check_for_updates)
+            footer.addWidget(self.updates_button)
+        layout.addLayout(footer)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)

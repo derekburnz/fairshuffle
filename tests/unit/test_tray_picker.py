@@ -17,6 +17,7 @@ from fairshuffle.ui.account import AccountState, AccountStatus
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import Action, Finished, ShuffleController
 from fairshuffle.ui.tray import NOT_FINISHED, PLAY_TIP, UNDONE, TrayIcon
+from fairshuffle.ui.updates import UpdateController
 
 
 @pytest.fixture
@@ -297,3 +298,39 @@ def test_starting_it_again_while_signed_out_points_at_the_icon(
 
     assert tray.picker is None
     assert [title for title, _ in toasts] == ["FairShuffle is already running"]
+
+
+def test_the_pickers_check_for_updates_opens_the_same_window_as_the_menu(
+    account: FakeAccount, jobs: HeldJobs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lists = PlaylistController(account, runner=jobs)  # type: ignore[arg-type]
+    shuffles = ShuffleController(account, runner=HeldJobs())  # type: ignore[arg-type]
+    icon = TrayIcon(
+        quit_app=lambda: None,
+        account=account,  # type: ignore[arg-type]
+        playlists=lists,
+        shuffles=shuffles,
+        updates=UpdateController(lambda: None),  # never checks: show_updates is faked
+    )
+    shown: list[bool] = []
+    monkeypatch.setattr(icon, "show_updates", lambda: shown.append(True))
+    account.sign_in()
+    icon.show_picker()
+
+    picker = icon.picker
+    assert picker is not None and picker.updates_button is not None
+    picker.updates_button.click()
+
+    assert shown == [True]
+    picker.close()
+    icon.hide()
+
+
+def test_without_updates_the_picker_has_no_updates_button(
+    tray: TrayIcon, account: FakeAccount
+) -> None:
+    account.sign_in()
+    tray.show_picker()
+
+    assert tray.picker is not None
+    assert tray.picker.updates_button is None

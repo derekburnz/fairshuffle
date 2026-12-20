@@ -271,6 +271,7 @@ class TrayIcon(QSystemTrayIcon):
                 shuffles,
                 true_shuffle=self._true_shuffle,
                 now_playing=self._now_playing,
+                check_for_updates=self.show_updates if self._updates is not None else None,
             )
         self._picker.open()
 
