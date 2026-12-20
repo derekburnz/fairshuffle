@@ -156,3 +156,18 @@ def test_a_launch_after_the_quiet_period_raises_another_notice(
     for _ in range(2):
         with qtbot.waitSignal(first.activation_requested, timeout=5000):
             make_instance().acquire()
+
+
+def test_a_quiet_later_launch_exits_without_telling_the_first_copy(
+    make_instance: MakeInstance, qtbot: QtBot
+) -> None:
+    # Windows starting FairShuffle at sign-in while a copy already runs must not open its window.
+    first = make_instance()
+    assert first.acquire()
+    heard: list[bool] = []
+    first.activation_requested.connect(lambda: heard.append(True))
+
+    assert make_instance().acquire(announce=False) is False
+    qtbot.wait(200)
+
+    assert heard == []

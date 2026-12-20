@@ -100,6 +100,8 @@ class TrayIcon(QSystemTrayIcon):
         self._setup_window: SetupWindow | None = None
         # The setup window opens by itself the first time FairShuffle finds no Client ID (#50).
         self._offer_setup = offer_setup
+        # Set when the user started FairShuffle: the picker opens once signed in (V1-9).
+        self._open_picker_on_sign_in = False
         # The glyph follows the taskbar: white on a dark one, near-black on a light one (#44).
         # Windows sends no signal Qt hears for the taskbar alone, so a cheap registry read every
         # two seconds catches a change, and Qt's colour scheme signal catches most at once.
@@ -305,6 +307,9 @@ class TrayIcon(QSystemTrayIcon):
         self.account_action.setVisible(label is not None)
         self.account_action.setText(label or "")
         self.setToolTip(f"{TOOLTIP}\n{line}")
+        if status.state is AccountState.SIGNED_IN and self._open_picker_on_sign_in:
+            self._open_picker_on_sign_in = False
+            self.show_picker()
         if status.state is AccountState.SETUP_NEEDED and self._offer_setup:
             self._offer_setup = False  # once per start; the menu item opens it after that
             self.show_setup()
@@ -342,6 +347,25 @@ class TrayIcon(QSystemTrayIcon):
                 else QSystemTrayIcon.MessageIcon.Information
             )
             self._notify(status.title or "True Shuffle", status.message, icon, 8000)
+
+    def open_picker_when_signed_in(self) -> None:
+        """Open the picker now if signed in, or as soon as the sign-in is ready (V1-9). Used when
+        the user starts FairShuffle; a first run shows the setup window first, as before."""
+        self._open_picker_on_sign_in = True
+        if self._account is not None and self._account.status.state is AccountState.SIGNED_IN:
+            self._open_picker_on_sign_in = False
+            self.show_picker()
+
+    def show_on_launch(self) -> None:
+        """Answer the user starting FairShuffle again while it runs: bring the picker forward,
+        or the setup window, or say where the icon is when neither can show yet (V1-9)."""
+        state = self._account.status.state if self._account is not None else None
+        if state is AccountState.SIGNED_IN and self._playlists is not None:
+            self.show_picker()
+        elif state is AccountState.SETUP_NEEDED:
+            self.show_setup()
+        else:
+            self.show_already_running()
 
     def show_already_running(self) -> None:
         """Answer a second launch by pointing at this icon instead of adding another one."""
