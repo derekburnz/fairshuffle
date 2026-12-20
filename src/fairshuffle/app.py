@@ -28,6 +28,7 @@ from fairshuffle.storage.logging_setup import setup_logging
 from fairshuffle.storage.startup import BACKGROUND, StartWithWindows
 from fairshuffle.ui.account import AccountController
 from fairshuffle.ui.icons import app_icon
+from fairshuffle.ui.now_playing import NowPlayingController
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import ShuffleController
 from fairshuffle.ui.tray import TrayIcon
@@ -254,6 +255,7 @@ def run() -> int:
     app.aboutToQuit.connect(instance.release)
     playlists = PlaylistController(account)
     true_shuffle = TrueShuffleController(account)
+    now_playing = NowPlayingController(account)  # reads Spotify only while its panel shows
     updates = UpdateController(app.quit, busy=lambda: shuffles.running is not None)
     app.aboutToQuit.connect(updates.shutdown)
     tray = TrayIcon(
@@ -263,6 +265,7 @@ def run() -> int:
         shuffles=shuffles,
         true_shuffle=true_shuffle,
         updates=updates,
+        now_playing=now_playing,
     )
     instance.activation_requested.connect(tray.show_on_launch)
     tray.show()

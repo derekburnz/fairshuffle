@@ -4,6 +4,10 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+
+- A **Now playing** panel on the right of the picker shows the song playing in Spotify with its cover, title, artist and time, Previous, Play or Pause and Next buttons, and the songs up next. The **Now playing** button by "Your playlists" hides or shows it, and FairShuffle remembers which. It reads Spotify only while it is on screen, and the buttons need Spotify Premium (V1-10).
+
 ### Changed
 
 - Starting FairShuffle yourself (Start menu, desktop icon, the installer's last page, or opening it again while it runs) opens the playlist picker once you are signed in, instead of only adding the tray icon. When Windows starts it at sign-in it still stays quietly in the tray: the start with Windows entry now passes `--background`, and an entry saved by 1.1 or older gains it the next time FairShuffle starts (V1-9).

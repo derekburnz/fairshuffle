@@ -40,6 +40,7 @@ class Settings:
     client_id: str | None = field(default=None, repr=False)  # the user's own Spotify app (D17)
     check_for_updates: bool = True  # ask GitHub once a day for a newer FairShuffle (V1-4)
     last_update_check: int | None = None  # when it last did, in seconds since 1970 (UTC)
+    show_now_playing: bool = True  # the now playing panel beside the picker's list (V1-10)
 
 
 def valid_client_id(text: str) -> bool:
@@ -69,6 +70,7 @@ def load() -> Settings:
     else:
         mask_secret(client_id)  # masked wherever it is read, before any log line could hold it
     check = data.get("check_for_updates", True)
+    now_playing = data.get("show_now_playing", True)
     last = data.get("last_update_check")
     if not isinstance(last, int) or isinstance(last, bool) or not 0 <= last < 2**40:
         last = None
@@ -77,6 +79,7 @@ def load() -> Settings:
         client_id=client_id,
         check_for_updates=check if isinstance(check, bool) else True,
         last_update_check=last,
+        show_now_playing=now_playing if isinstance(now_playing, bool) else True,
     )
 
 
@@ -88,6 +91,7 @@ def save(settings: Settings) -> bool:
         data: dict[str, Any] = {
             "keep_date_added": settings.keep_date_added,
             "check_for_updates": settings.check_for_updates,
+            "show_now_playing": settings.show_now_playing,
         }
         if settings.last_update_check is not None:
             data["last_update_check"] = settings.last_update_check

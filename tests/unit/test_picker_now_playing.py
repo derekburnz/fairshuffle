@@ -1,0 +1,115 @@
+"""The now playing panel beside the picker's list (V1-10): shown by default, hidden with the
+button by the heading, the window widening and narrowing to fit, the choice remembered."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+from fakes.ui_fakes import FakeAccount, HeldJobs
+from PySide6.QtWidgets import QApplication
+from pytestqt.qtbot import QtBot
+
+from fairshuffle.storage import settings
+from fairshuffle.ui.now_playing import PANEL_WIDTH, NowPlayingController
+from fairshuffle.ui.picker import PANEL_GAP, WINDOW_SIZE, PlaylistPicker
+from fairshuffle.ui.playlists import PlaylistController
+from fairshuffle.ui.shuffle import ShuffleController
+
+
+@pytest.fixture
+def account(qapp: QApplication) -> FakeAccount:
+    return FakeAccount(signed_in=False)  # signed out: the panel reads nothing from Spotify
+
+
+@pytest.fixture
+def controller(account: FakeAccount) -> NowPlayingController:
+    return NowPlayingController(account, runner=HeldJobs())  # type: ignore[arg-type]
+
+
+def make_picker(
+    qtbot: QtBot, account: FakeAccount, controller: NowPlayingController | None
+) -> PlaylistPicker:
+    lists = PlaylistController(account, runner=HeldJobs())  # type: ignore[arg-type]
+    shuffles = ShuffleController(account, runner=HeldJobs())  # type: ignore[arg-type]
+    window = PlaylistPicker(
+        account,  # type: ignore[arg-type]
+        lists,
+        shuffles,
+        now_playing=controller,
+    )
+    qtbot.addWidget(window)
+    return window
+
+
+@pytest.fixture
+def picker(
+    qtbot: QtBot, account: FakeAccount, controller: NowPlayingController
+) -> Iterator[PlaylistPicker]:
+    window = make_picker(qtbot, account, controller)
+    window.show()
+    yield window
+    window.hide()
+
+
+def test_the_panel_sits_right_of_the_list_and_shows_by_default(picker: PlaylistPicker) -> None:
+    panel = picker.now_playing
+    assert panel is not None
+    assert picker.now_playing_button is not None
+    assert picker.now_playing_button.isChecked()
+    assert panel.isVisible()
+    assert panel.x() > picker.list.x() + picker.list.width()
+    # The list column keeps at least its own width (wider on Windows, where the buttons need it).
+    assert picker.width() >= WINDOW_SIZE.width() + PANEL_WIDTH + PANEL_GAP
+
+
+def test_the_button_hides_the_panel_and_narrows_the_window(
+    picker: PlaylistPicker, controller: NowPlayingController
+) -> None:
+    assert picker.now_playing_button is not None and picker.now_playing is not None
+    with_panel = picker.width()
+
+    picker.now_playing_button.click()
+
+    assert not picker.now_playing.isVisible()
+    assert picker.width() == with_panel - PANEL_WIDTH - PANEL_GAP
+    assert not settings.load().show_now_playing
+    assert not controller.watching
+
+    picker.now_playing_button.click()
+
+    assert picker.now_playing.isVisible()
+    assert picker.width() == with_panel
+    assert settings.load().show_now_playing
+
+
+def test_a_hidden_panel_stays_hidden_next_time(
+    qtbot: QtBot, account: FakeAccount, controller: NowPlayingController
+) -> None:
+    settings.save(settings.Settings(show_now_playing=False))
+
+    window = make_picker(qtbot, account, controller)
+    window.show()
+
+    assert window.now_playing is not None and window.now_playing_button is not None
+    assert not window.now_playing.isVisible()
+    assert not window.now_playing_button.isChecked()
+    plain = make_picker(qtbot, account, None)  # the same window with no panel at all
+    plain.show()
+    assert window.width() == plain.width()
+    window.hide()
+    plain.hide()
+
+
+def test_without_a_controller_there_is_no_panel_or_button(
+    qtbot: QtBot, account: FakeAccount
+) -> None:
+    window = make_picker(qtbot, account, None)
+
+    assert window.now_playing is None
+    assert window.now_playing_button is None
+
+
+def test_signed_out_the_panel_asks_for_a_sign_in(picker: PlaylistPicker) -> None:
+    assert picker.now_playing is not None
+    assert "Sign in" in picker.now_playing.message.text()

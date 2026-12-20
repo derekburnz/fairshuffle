@@ -104,3 +104,19 @@ def test_odd_update_values_give_the_defaults(text: str) -> None:
     loaded = settings.load()
     assert loaded.check_for_updates
     assert loaded.last_update_check is None
+
+
+def test_the_now_playing_panel_shows_by_default_and_its_choice_is_kept() -> None:
+    assert settings.load().show_now_playing
+
+    assert settings.save(Settings(show_now_playing=False))
+
+    assert not settings.load().show_now_playing
+
+
+@pytest.mark.parametrize("value", ['"no"', "0", "null", "[]"])
+def test_an_odd_now_playing_value_shows_the_panel(value: str) -> None:
+    settings_file().parent.mkdir(parents=True, exist_ok=True)
+    settings_file().write_text(f'{{"show_now_playing": {value}}}', encoding="utf-8")
+
+    assert settings.load().show_now_playing

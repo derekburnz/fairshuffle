@@ -127,6 +127,69 @@ def test_an_episode_shows_its_show_and_cover(
     assert state.item.duration_ms == 60_000
 
 
+def test_the_queue_lists_the_songs_coming_next_in_order(
+    fake: FakePlayer, client: SpotifyClient
+) -> None:
+    player.play(client, uris=SONGS)
+    player.next_track(client)
+
+    queue = player.queue(client)
+
+    assert queue.current is not None
+    assert queue.current.uri == SONGS[1]
+    assert [song.uri for song in queue.upcoming] == SONGS[2:]
+    assert queue.upcoming[0].image_url == "https://i.scdn.co/image/fake-cover"
+    assert fake.calls[-1].path == "/v1/me/player/queue"
+
+
+def test_the_queue_is_empty_when_nothing_plays(fake: FakePlayer, client: SpotifyClient) -> None:
+    fake.devices[0].is_active = False
+
+    queue = player.queue(client)
+
+    assert queue.current is None
+    assert queue.upcoming == ()
+
+
+def test_the_queue_keeps_only_what_the_panel_shows(
+    spotify: responses.RequestsMock, client: SpotifyClient
+) -> None:
+    song = {"type": "track", "uri": "spotify:track:fakesong1", "name": "Song", "artists": []}
+    spotify.get(
+        f"{API_BASE}/me/player/queue",
+        json={
+            "currently_playing": None,
+            "queue": [song] * (player.MAX_QUEUE_SHOWN + 5) + [None, "odd"],
+        },
+    )
+
+    queue = player.queue(client)
+
+    assert len(queue.upcoming) == player.MAX_QUEUE_SHOWN
+    assert queue.current is None
+
+
+def test_the_queue_skips_ads_and_odd_entries(
+    spotify: responses.RequestsMock, client: SpotifyClient
+) -> None:
+    song = {"type": "track", "uri": "spotify:track:fakesong1", "name": "Song", "artists": []}
+    spotify.get(
+        f"{API_BASE}/me/player/queue",
+        json={"currently_playing": "odd", "queue": [None, 7, song, {"type": "ad"}]},
+    )
+
+    queue = player.queue(client)
+
+    assert queue.current is None
+    assert [entry.uri for entry in queue.upcoming] == ["spotify:track:fakesong1"]
+
+
+def test_queue_song_names_stay_out_of_its_repr(fake: FakePlayer, client: SpotifyClient) -> None:
+    player.play(client, uris=SONGS)
+
+    assert "Song" not in repr(player.queue(client))
+
+
 def test_devices_are_listed(fake: FakePlayer, client: SpotifyClient) -> None:
     fake.add_device("fake-device-2", name="Fake Phone", type="Smartphone", is_active=False)
 

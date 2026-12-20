@@ -8,6 +8,8 @@ playlist context reads the fake playlist's songs. It serves:
 - GET /me/player: 204 when no device is active, else the state with the device, shuffle_state,
   repeat_state, context, item and progress_ms;
 - GET /me/player/devices: every device;
+- GET /me/player/queue: the song on now and the next QUEUE_LENGTH songs of the order (Spotify
+  lists about 20 in practice; the docs give no number), or an empty queue with no device;
 - PUT /me/player/shuffle?state=true|false, PUT /me/player/play (context_uri with
   offset.position, or uris, or no body to resume), PUT /me/player/pause, PUT /me/player/seek,
   POST /me/player/next and POST /me/player/previous: 204.
@@ -41,6 +43,7 @@ from fairshuffle.spotify.client import API_BASE
 _PLAYER = re.compile(re.escape(API_BASE) + r"/me/player(?P<rest>/[a-z]+)?")
 
 Reply = tuple[int, dict[str, str], str]
+QUEUE_LENGTH = 20
 
 
 @dataclass
@@ -139,6 +142,8 @@ class FakePlayer:
             return reply
         if method == "GET" and rest == "/devices":
             return _ok(200, {"devices": [_device_json(device) for device in self.devices]})
+        if method == "GET" and rest == "/queue":
+            return self._queue()
         if method == "GET":
             return _error(404, "Not found")
         refusal = self._refusal(call)
@@ -240,16 +245,7 @@ class FakePlayer:
         if device is None:
             return 204, {}, ""
         current = self.current
-        item = None
-        if current is not None:
-            item = {
-                "type": "track",
-                "uri": current,
-                "name": f"Song {current.rsplit(':', 1)[-1]}",
-                "duration_ms": 180_000,
-                "artists": [{"name": "Fake Artist"}],
-                "album": {"images": [{"url": "https://i.scdn.co/image/fake-cover", "width": 640}]},
-            }
+        item = _track_json(current) if current is not None else None
         context = None
         if self.context_uri:
             shown = self.context_format.format(
@@ -269,6 +265,28 @@ class FakePlayer:
                 "currently_playing_type": "track" if item else "unknown",
             },
         )
+
+    def _queue(self) -> Reply:
+        current = self.current if self.active is not None else None
+        upcoming = self.order[self.position + 1 : self.position + 1 + QUEUE_LENGTH]
+        return _ok(
+            200,
+            {
+                "currently_playing": _track_json(current) if current is not None else None,
+                "queue": [_track_json(uri) for uri in upcoming] if current is not None else [],
+            },
+        )
+
+
+def _track_json(uri: str) -> dict[str, Any]:
+    return {
+        "type": "track",
+        "uri": uri,
+        "name": f"Song {uri.rsplit(':', 1)[-1]}",
+        "duration_ms": 180_000,
+        "artists": [{"name": "Fake Artist"}],
+        "album": {"images": [{"url": "https://i.scdn.co/image/fake-cover", "width": 640}]},
+    }
 
 
 def _device_json(device: FakeDevice) -> dict[str, Any]:
