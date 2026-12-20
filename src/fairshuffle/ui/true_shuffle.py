@@ -3,14 +3,14 @@
 The user listens to one of their playlists in the Spotify app as usual and ticks True Shuffle in
 FairShuffle's tray menu. shuffle/session.py then deals that playlist a fair random order, which
 takes over in the Spotify app when the song on now ends, so that song plays out untouched
-(V1-4); unticking goes back to normal play. Like the account and shuffle controllers, anything
+(V1-5); unticking goes back to normal play. Like the account and shuffle controllers, anything
 that talks to Spotify runs on Qt's thread pool and reports back through a signal, and a
 generation number drops a result that arrives after the user moved on.
 
 While it is on, a timer looks at Spotify every few seconds (WATCH_MS), and what it sees decides
 the next step (session.look()): a second timer is set for the end of the song playing out, a
 song that came on instead plays out in its place, and a playlist the user starts in Spotify gets
-a fresh fair order of its own (V1-5). Albums, podcasts and anything else are left alone, and the
+a fresh fair order of its own (V1-6). Albums, podcasts and anything else are left alone, and the
 toggle stays on, waiting for the next playlist.
 """
 

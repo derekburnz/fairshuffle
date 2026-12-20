@@ -7,13 +7,13 @@ that PC for a minute or two. Steps, each printed with PASS or FAIL:
 1. Spotify plays "Shuffle Test" with its own shuffle on, partway into a song (set up by the
    script, as a user would have it).
 2. True Shuffle is ticked through the app's own TrueShuffleController: shuffle off, and the
-   song on carries on in the playlist, untouched, with no jump back (V1-4). The script then
+   song on carries on in the playlist, untouched, with no jump back (V1-5). The script then
    jumps near the song's end so the hand over comes soon: a song list then plays with no
    context, from our first song.
 3. Next, Next, Previous, Pause and Resume in Spotify follow our order.
 4. Untick: Spotify's shuffle is back on and "Shuffle Test" plays from the song that was on.
 5. Tick again, let it hand over, then start the playlist again from Spotify while it is on: True
-   Shuffle stays on and deals that playlist a fresh order, the song on untouched (V1-5).
+   Shuffle stays on and deals that playlist a fresh order, the song on untouched (V1-6).
 6. The reason codes Spotify sends now (undocumented since 2026): a pause while paused and a
    command to a device that doesn't exist.
 7. The largest song list one play takes (sets shuffle/session.py MAX_SONGS): lists of the test

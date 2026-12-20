@@ -350,7 +350,7 @@ def test_clicks_while_it_is_changing_are_ignored(
     assert len(jobs.jobs) == 1
 
 
-# The hand over at the end of the song (V1-4)
+# The hand over at the end of the song (V1-5)
 
 
 def test_the_song_playing_out_sets_the_hand_over_for_its_end(
@@ -472,7 +472,7 @@ def test_one_look_at_a_time(
     assert len(jobs.jobs) == 1
 
 
-# Following the user's playlists while on (V1-5)
+# Following the user's playlists while on (V1-6)
 
 
 def test_a_playlist_started_while_on_gets_a_fair_order_of_its_own(

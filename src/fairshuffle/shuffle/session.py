@@ -9,7 +9,7 @@ order on its own: Next and Previous follow it, and it carries on with FairShuffl
 tray. The networking picture: FairShuffle builds the route (the order) and installs it once; the
 Spotify app forwards along it on its own.
 
-The song on now is never cut (V1-4, Derek's pick on 2026-12-20). Spotify starts a song list at
+The song on now is never cut (V1-5, Derek's pick on 2026-12-20). Spotify starts a song list at
 0 s whatever position_ms says (live test run 5, #160), so handing the list over mid song made
 the song jump back to the start and then forward again. Instead start() only deals the order
 and turns Spotify's shuffle off, which the song playing doesn't notice; the song plays out in
@@ -20,7 +20,7 @@ until the new one takes over at a clean boundary.
 
 While True Shuffle is on, look() sorts what Spotify plays into what to do next: our order is on,
 the song before the hand over is still playing out, the user started a playlist (the toggle
-deals a fresh order for it, V1-5), or something else is on and there is nothing to do.
+deals a fresh order for it, V1-6), or something else is on and there is nothing to do.
 
 The playlist that was playing is only read. Local files and songs Spotify no longer has can't be
 played through the Web API, so they are left out of the order, and the result says how many.

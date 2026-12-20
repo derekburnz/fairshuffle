@@ -7,8 +7,8 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 ### Changed
 
 - Tray menu items and the Settings window's "Change Spotify app" button no longer end in three dots (V1-1).
-- True Shuffle lets the song playing when you tick it play out, then the fair order takes over at the end of the song. Before, the song jumped back to the start for a moment and then forward again, because Spotify starts a song list at 0 s (V1-4).
-- While True Shuffle is on, any of your playlists you start in Spotify gets a fair order of its own; before, it only worked on the playlist playing when you ticked it, and the tick cleared itself when you moved on. Albums, podcasts and other people's playlists leave it on and waiting (V1-5).
+- True Shuffle lets the song playing when you tick it play out, then the fair order takes over at the end of the song. Before, the song jumped back to the start for a moment and then forward again, because Spotify starts a song list at 0 s (V1-5).
+- While True Shuffle is on, any of your playlists you start in Spotify gets a fair order of its own; before, it only worked on the playlist playing when you ticked it, and the tick cleared itself when you moved on. Albums, podcasts and other people's playlists leave it on and waiting (V1-6).
 
 ## [1.0.1] - 2026-12-19
 

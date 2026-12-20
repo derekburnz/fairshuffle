@@ -118,7 +118,7 @@ def plays(app: FakePlayer) -> list[Any]:
     return [call for call in app.commands() if call.path.endswith("/play")]
 
 
-# Ticking it: the song on plays out untouched (V1-4)
+# Ticking it: the song on plays out untouched (V1-5)
 
 
 def test_ticking_it_leaves_the_song_on_playing_untouched(
