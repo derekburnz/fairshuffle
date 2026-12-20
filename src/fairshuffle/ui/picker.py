@@ -463,12 +463,10 @@ class PlaylistPicker(QWidget):
         self.shuffle_button.setDefault(True)
         self._style_shuffle_button()
         self.shuffle_button.clicked.connect(self.shuffle)
-        # After a finished shuffle or Undo: open the playlist in Spotify to play it (#174).
+        # Opens the selected playlist in Spotify, shuffled or not (#174, V1-8).
         self.open_button = QPushButton("&Open in Spotify")
         self.open_button.setToolTip(OPEN_TIP)
         self.open_button.clicked.connect(self.open_in_spotify)
-        self.open_button.setVisible(False)
-        self._open_target: Playlist | None = None
 
         # Spotify's design rules: its cover art carries the full Spotify logo and links back to
         # Spotify. The logo opens the selected playlist there (V1-2).
@@ -554,8 +552,6 @@ class PlaylistPicker(QWidget):
         """Say how a run ended, asking first when the user has a choice to make."""
         outcome = finished.outcome
         self._say(finished_text(finished))
-        done = outcome.result is Result.DONE and outcome.changed
-        self._open_target = finished.playlist if done else None
         self._update_buttons()
         if self._account.status.state is not AccountState.SIGNED_IN:
             return  # signed out mid-run: nothing more can be done for this account here
@@ -619,9 +615,7 @@ class PlaylistPicker(QWidget):
 
     def open_selected_in_spotify(self) -> None:
         """The Spotify logo's link back: the selected playlist in the Spotify app (or the web)."""
-        playlist_id = self.selected_playlist_id()
-        if playlist_id is not None:
-            self._open(playlist_id)
+        self.open_in_spotify()
 
     def _draw_logo(self) -> None:
         """The black logo on a light window, the white one on a dark window, as Spotify asks."""
@@ -653,7 +647,9 @@ class PlaylistPicker(QWidget):
             self._style_shuffle_button()
 
     def open_in_spotify(self) -> None:
-        if self._open_target is not None and not self._open(self._open_target.id):
+        """Open the selected playlist in Spotify, shuffled or not (V1-8)."""
+        playlist = self.selected_playlist()
+        if playlist is not None and not self._open(playlist.id):
             self._say("Couldn't open Spotify. Open the playlist there yourself.")
 
     def _bring_forward(self) -> None:
@@ -669,10 +665,8 @@ class PlaylistPicker(QWidget):
         self.shuffle_button.setEnabled(ready)
         self.undo_button.setEnabled(ready and self._shuffles.has_backup(playlist.id))  # type: ignore[union-attr]
         self.cancel_button.setVisible(running)
-        target = self._open_target
-        self.open_button.setVisible(
-            not running and target is not None and playlist is not None and playlist.id == target.id
-        )
+        # Any playlist opens in Spotify, but not mid-run, when its order is half written.
+        self.open_button.setEnabled(ready)
         loading = self._playlists.status.state is PlaylistsState.LOADING
         self.refresh_button.setEnabled(not loading and not running)
 

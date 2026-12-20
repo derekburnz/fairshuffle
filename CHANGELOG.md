@@ -4,9 +4,13 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Changed
+
+- **Open in Spotify** in the picker works for any selected playlist, not only one just shuffled (V1-8).
+
 ## [1.1.0] - 2026-12-20
 
-Playlist covers and a cleaner picker, a True Shuffle that no longer jumps, and updates from inside the app. Published as a pre-release for testing; 1.0.1 stays the latest full release until it passes (V1-7).
+Playlist covers and a cleaner picker, a True Shuffle that no longer jumps, and updates from inside the app. Published as a pre-release for testing; 1.0.1 stays the latest full release until it passes (V1-8).
 
 ### Added
 
