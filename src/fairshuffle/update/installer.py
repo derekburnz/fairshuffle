@@ -28,7 +28,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 from fairshuffle.storage.paths import local_data_dir
-from fairshuffle.update.release import HEADERS, TIMEOUT, Release, read_checksum_file
+from fairshuffle.update.release import HEADERS, TIMEOUT, Release, no_auth, read_checksum_file
 
 ALLOWED_HOSTS = frozenset(
     {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
@@ -175,17 +175,28 @@ def _expected_hash(release: Release, http: requests.Session, name: str) -> str:
 def _get(http: requests.Session, url: str, stream: bool) -> requests.Response:
     """GET url, following redirects only to GitHub's https download hosts. Raises on any other."""
     for _ in range(MAX_REDIRECTS + 1):
-        parts = urlsplit(url)
-        if parts.scheme != "https" or parts.hostname not in ALLOWED_HOSTS or parts.port:
+        try:
+            parts = urlsplit(url)
+            safe = (
+                parts.scheme == "https" and parts.hostname in ALLOWED_HOSTS and parts.port is None
+            )
+        except ValueError:  # a malformed port
+            safe = False
+        if not safe:
             log.warning("Update: refused a download address off GitHub")
             raise UpdateFailed(_CHANGED)
-        reply = http.get(
-            url,
-            headers={"User-Agent": HEADERS["User-Agent"]},
-            timeout=TIMEOUT,
-            stream=stream,
-            allow_redirects=False,
-        )
+        try:
+            reply = http.get(
+                url,
+                headers={"User-Agent": HEADERS["User-Agent"]},
+                timeout=TIMEOUT,
+                stream=stream,
+                allow_redirects=False,
+                auth=no_auth,
+            )
+        except ValueError:  # requests reads ahead into a malformed redirect address
+            log.warning("Update: refused a malformed redirect")
+            raise UpdateFailed(_CHANGED) from None
         if reply.is_redirect:
             location = reply.headers.get("Location", "")
             reply.close()

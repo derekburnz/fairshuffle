@@ -175,3 +175,27 @@ def test_a_blocked_installer_becomes_a_message(tmp_path: Path) -> None:
 
     with pytest.raises(UpdateFailed, match="release page"):
         start_installer(tmp_path / NAME, popen=blocked)
+
+
+@responses.activate
+def test_a_redirect_with_a_broken_port_is_refused(tmp_path: Path) -> None:
+    responses.get(f"{BASE}/{NAME}.sha256", body=f"{GOOD}  {NAME}")
+    responses.get(
+        f"{BASE}/{NAME}",
+        status=302,
+        headers={"Location": "https://objects.githubusercontent.com:99999/x"},
+    )
+    with pytest.raises(UpdateFailed, match="didn't match"):
+        download(make_release(), requests.Session(), folder=tmp_path)
+
+
+@responses.activate
+def test_no_netrc_login_is_ever_sent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    netrc = tmp_path / "netrc"
+    netrc.write_text("machine github.com login fake-user password fake-password\n")
+    monkeypatch.setenv("NETRC", str(netrc))
+    serve()
+
+    download(make_release(), requests.Session(), folder=tmp_path / "dl")
+
+    assert all("Authorization" not in c.request.headers for c in responses.calls)

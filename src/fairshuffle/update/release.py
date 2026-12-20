@@ -43,6 +43,11 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 log = logging.getLogger(__name__)
 
 
+def no_auth(request: requests.PreparedRequest) -> requests.PreparedRequest:
+    """Send no credentials, so requests never reads a github.com login from a ~/.netrc file."""
+    return request
+
+
 class UpdateCheckFailed(Exception):
     """GitHub couldn't be reached or gave an unusable reply. The message is for the user."""
 
@@ -82,8 +87,10 @@ def check(session: requests.Session | None = None, current: str = __version__) -
     """Ask GitHub for the newest release. Raises UpdateCheckFailed when it can't be read."""
     http = session or requests.Session()
     try:
-        reply = http.get(LATEST_URL, headers=HEADERS, timeout=TIMEOUT, allow_redirects=False)
-    except requests.RequestException as error:
+        reply = http.get(
+            LATEST_URL, headers=HEADERS, timeout=TIMEOUT, allow_redirects=False, auth=no_auth
+        )
+    except (requests.RequestException, ValueError) as error:  # ValueError: a malformed redirect
         log.warning("Update check: GitHub couldn't be reached (%s)", type(error).__name__)
         raise UpdateCheckFailed(
             "FairShuffle couldn't reach GitHub. Check your internet connection and try again."
