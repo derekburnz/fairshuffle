@@ -82,7 +82,7 @@ class SettingsWindow(QWidget):
         keep_note = _note(KEEP_NOTE)
 
         # Opens the setup window to point FairShuffle at another Spotify app (#50).
-        self.change_app_button = QPushButton("Change Spotify &app\u2026")
+        self.change_app_button = QPushButton("Change Spotify &app")
         self.change_app_button.setAccessibleDescription(CHANGE_APP_NOTE)
         if change_app is not None:
             self.change_app_button.clicked.connect(change_app)

@@ -2,6 +2,12 @@
 
 Every release of FairShuffle, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/). Each version is one milestone of the [roadmap](docs/planning/ROADMAP.md); the reasons behind each choice are in [`docs/planning/DECISIONS.md`](docs/planning/DECISIONS.md).
 
+## [Unreleased]
+
+### Changed
+
+- Tray menu items and the Settings window's "Change Spotify app" button no longer end in three dots (V1-1).
+
 ## [1.0.1] - 2026-12-19
 
 Fixes from the full code review before release testing.
@@ -128,6 +134,7 @@ Creation (M1).
 - Rotating logs with tokens, codes, secrets and the home folder masked (#8).
 - CI on Windows (lint, type check, tests) and a secret scan on every pull request (#4).
 
+[Unreleased]: https://github.com/derekburnz/fairshuffle/compare/v1.0.1...HEAD
 [1.0.1]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.0.1
 [1.0.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.0.0
 [0.9.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.9.0

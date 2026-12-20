@@ -56,18 +56,18 @@ def visible_labels(tray: TrayIcon) -> list[str]:
 
 
 def test_the_picker_item_shows_only_while_signed_in(tray: TrayIcon, account: FakeAccount) -> None:
-    assert "Shuffle a &playlist…" not in visible_labels(tray)
+    assert "Shuffle a &playlist" not in visible_labels(tray)
 
     account.sign_in()
     assert visible_labels(tray)[:4] == [
         "Signed in as Fake User",
         "Sign &out",
         "",
-        "Shuffle a &playlist…",
+        "Shuffle a &playlist",
     ]
 
     account.sign_out()
-    assert "Shuffle a &playlist…" not in visible_labels(tray)
+    assert "Shuffle a &playlist" not in visible_labels(tray)
 
 
 def test_the_item_opens_the_picker_and_loads_the_list(
@@ -125,7 +125,7 @@ def test_a_tray_without_playlists_never_offers_the_picker(account: FakeAccount) 
     icon = TrayIcon(quit_app=lambda: None, account=account)  # type: ignore[arg-type]
     account.sign_in()
 
-    assert "Shuffle a &playlist…" not in visible_labels(icon)
+    assert "Shuffle a &playlist" not in visible_labels(icon)
     icon.hide()
 
 

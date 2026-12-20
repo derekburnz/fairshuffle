@@ -4,7 +4,7 @@ Spotify only answers apps it knows, and an app in development mode takes at most
 every FairShuffle user registers their own free app once and pastes its Client ID here. The
 window says what to do in three steps, shows the Redirect URI to copy into the dashboard and
 saves the Client ID in settings.json. It opens by itself at the first start and from the tray
-menu ("Set up FairShuffle...") or the Settings window ("Change Spotify app...") later.
+menu ("Set up FairShuffle") or the Settings window ("Change Spotify app") later.
 
 A Client ID is not a secret (sign-in uses PKCE, so there is no client secret anywhere), but it
 is tied to the user's Spotify account: it is never logged, and mask_secret() is told about it

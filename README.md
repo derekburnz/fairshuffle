@@ -38,11 +38,11 @@ Prefer not to install? The release also has a portable zip: unzip it anywhere yo
 
 ### Sign in
 
-Right-click the icon and pick **Sign in to Spotify…**. Your browser opens Spotify's sign-in page; approve FairShuffle and close the tab when it says you're done. The menu then reads "Signed in as" with your Spotify name. FairShuffle stays signed in across restarts until you pick **Sign out** or six months pass, after which it asks you to sign in again.
+Right-click the icon and pick **Sign in to Spotify**. Your browser opens Spotify's sign-in page; approve FairShuffle and close the tab when it says you're done. The menu then reads "Signed in as" with your Spotify name. FairShuffle stays signed in across restarts until you pick **Sign out** or six months pass, after which it asks you to sign in again.
 
 ### Shuffle a playlist
 
-1. Left-click the icon, or pick **Shuffle a playlist…** in its menu. The picker lists every playlist you own or collaborate on. Playlists you only follow can't be reordered, so they aren't listed.
+1. Left-click the icon, or pick **Shuffle a playlist** in its menu. The picker lists every playlist you own or collaborate on. Playlists you only follow can't be reordered, so they aren't listed.
 2. Pick a playlist. Type in the search box to narrow a long list.
 3. Choose how to write the new order:
    - **Fast (the box unticked, the default):** rewrites the list in a few seconds. Every song's "date added" becomes now, and local files can't be written back, so FairShuffle asks first if the playlist has any.
@@ -64,7 +64,7 @@ Pick the playlist and press **Undo** to put back the order from before its last 
 
 True Shuffle needs Spotify Premium, because Spotify only lets apps control playback for Premium accounts.
 
-1. **The first time only:** if you signed in with v0.5.0 or older, pick **Allow playback control…** in the tray menu and approve FairShuffle in the browser once more. It asks for two more permissions: seeing what is playing and controlling playback.
+1. **The first time only:** if you signed in with v0.5.0 or older, pick **Allow playback control** in the tray menu and approve FairShuffle in the browser once more. It asks for two more permissions: seeing what is playing and controlling playback.
 2. In the Spotify app (on this PC or any device), play one of your playlists as usual. It must be one you made or collaborate on, because Spotify only lets apps read the songs of those.
 3. Right-click the FairShuffle icon and tick **True Shuffle**. The song that is playing carries on from the same point, Spotify's shuffle turns off, and the rest of the playlist follows in a fair random order. A notice says how many songs are in the order.
 4. Go back to Spotify and listen. Next and Previous follow the true shuffle order, and it keeps playing with FairShuffle closed to the tray.
@@ -74,13 +74,13 @@ The order is sent to Spotify as a list of songs to play, so nothing is added to 
 
 ### Settings
 
-Pick **Settings…** in the tray menu. **Start FairShuffle when I sign in to Windows** puts FairShuffle in the tray each time you sign in (off by default; only the built FairShuffle.exe can do this, and Windows' own Settings > Apps > Startup page shows the same switch). **Keep date added when shuffling** is the same choice as the box in the picker. Changes apply as soon as you tick a box.
+Pick **Settings** in the tray menu. **Start FairShuffle when I sign in to Windows** puts FairShuffle in the tray each time you sign in (off by default; only the built FairShuffle.exe can do this, and Windows' own Settings > Apps > Startup page shows the same switch). **Keep date added when shuffling** is the same choice as the box in the picker. Changes apply as soon as you tick a box.
 
 ### If something goes wrong
 
-- **"Not connected to a Spotify app yet"**: no Client ID is saved; pick **Set up FairShuffle…** in the tray menu.
+- **"Not connected to a Spotify app yet"**: no Client ID is saved; pick **Set up FairShuffle** in the tray menu.
 - **The sign-in page says the redirect URI is invalid**: the Redirect URI in your Spotify app must be exactly the one the setup window shows, `http://127.0.0.1:8888/callback`.
-- **The sign-in page complains about the client**: the Client ID is wrong; enter it again with **Change Spotify app…** in Settings.
+- **The sign-in page complains about the client**: the Client ID is wrong; enter it again with **Change Spotify app** in Settings.
 - **True Shuffle says "Open the Spotify app…"**: Spotify only takes commands for a device that is active, so open Spotify and press play first.
 - **True Shuffle says "Play one of your playlists in Spotify first"**: it works on the playlist that is playing now, not on albums, Liked Songs or podcasts.
 - **True Shuffle says Premium is needed**: playback control is a Premium feature of Spotify's Web API, for every user.

@@ -55,11 +55,11 @@ _STATUS_LINES = {
 }
 _ACTION_LABELS = {
     AccountState.CHECKING: None,
-    AccountState.SIGNED_OUT: "&Sign in to Spotify\u2026",
+    AccountState.SIGNED_OUT: "&Sign in to Spotify",
     AccountState.SIGNING_IN: "&Cancel sign-in",
     AccountState.SIGNED_IN: "Sign &out",
-    AccountState.SIGN_IN_AGAIN: "&Sign in again\u2026",
-    AccountState.SETUP_NEEDED: "&Set up FairShuffle\u2026",
+    AccountState.SIGN_IN_AGAIN: "&Sign in again",
+    AccountState.SETUP_NEEDED: "&Set up FairShuffle",
     AccountState.UNAVAILABLE: "&Try again",
 }
 
@@ -126,11 +126,11 @@ class TrayIcon(QSystemTrayIcon):
         self.account_action = QAction(self.menu)
         self.account_action.triggered.connect(self._on_account_action)
         # Shown only while the saved sign-in predates the player and lacks its scopes (P6-02).
-        self.playback_action = QAction("Allow &playback control\u2026", self.menu)
+        self.playback_action = QAction("Allow &playback control", self.menu)
         self.playback_action.triggered.connect(self._on_playback_action)
         self.playback_action.setVisible(False)
-        # The ellipsis is the Windows sign that the item opens a window rather than acting.
-        self.picker_action = QAction("Shuffle a &playlist\u2026", self.menu)
+        # No trailing ellipsis on menu items: Derek chose plain labels on 2026-12-20 (V1-1).
+        self.picker_action = QAction("Shuffle a &playlist", self.menu)
         self.picker_action.triggered.connect(self.show_picker)
         self.picker_action.setVisible(False)
         # A tick box: on, the playlist playing in Spotify carries on in a fair random order (M6).
@@ -155,7 +155,7 @@ class TrayIcon(QSystemTrayIcon):
             account.status_changed.connect(self.show_account_status)
             self.show_account_status(account.status)
         # Settings holds the keep-order choice, so it is there whenever shuffling is (#45).
-        self.settings_action = QAction("S&ettings\u2026", self.menu)
+        self.settings_action = QAction("S&ettings", self.menu)
         self.settings_action.triggered.connect(self.show_settings)
         if shuffles is not None:
             self.menu.addAction(self.settings_action)
