@@ -6,11 +6,12 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ### Changed
 
+- **Open in Spotify** in the picker works for any selected playlist, not only one just shuffled (V1-8).
 - True Shuffle puts the first 10 songs of the fair order in Spotify's queue the moment it deals, so Up next and Next follow the fair order straight away while the song playing still plays out; the rest follows when those 10 have played (V1-11).
 
 ## [1.1.0] - 2026-12-20
 
-Playlist covers and a cleaner picker, a True Shuffle that no longer jumps, and updates from inside the app. Published as a pre-release for testing; 1.0.1 stays the latest full release until it passes (V1-7).
+Playlist covers and a cleaner picker, a True Shuffle that no longer jumps, and updates from inside the app. Published as a pre-release for testing; 1.0.1 stays the latest full release until it passes (V1-8).
 
 ### Added
 
