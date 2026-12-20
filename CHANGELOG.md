@@ -4,6 +4,10 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-20
+
+Playlist covers and a cleaner picker, a True Shuffle that no longer jumps, and updates from inside the app. Published as a pre-release for testing; 1.0.1 stays the latest full release until it passes (V1-7).
+
 ### Added
 
 - Each playlist in the picker shows its Spotify cover picture, so you can find it at a glance. Covers download only for the rows on screen, and the Spotify logo beside the list opens the selected playlist in Spotify (V1-2).
@@ -143,7 +147,8 @@ Creation (M1).
 - Rotating logs with tokens, codes, secrets and the home folder masked (#8).
 - CI on Windows (lint, type check, tests) and a secret scan on every pull request (#4).
 
-[Unreleased]: https://github.com/derekburnz/fairshuffle/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/derekburnz/fairshuffle/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.1.0
 [1.0.1]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.0.1
 [1.0.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.0.0
 [0.9.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v0.9.0
