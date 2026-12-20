@@ -7,7 +7,7 @@ from collections.abc import Iterator
 import pytest
 from fakes.ui_fakes import FakeAccount, HeldJobs, playlist
 from PySide6.QtCore import QObject, QUrl, Signal
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QPalette
 from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
@@ -240,3 +240,10 @@ def test_the_switch_is_a_checkable_button_with_a_name(qapp: QApplication) -> Non
     assert switch.accessibleName() == "True Shuffle"
     switch.click()
     assert switch.isChecked()
+
+
+def test_shuffle_is_filled_with_the_accent_colour(picker: PlaylistPicker) -> None:
+    accent = picker.palette().color(QPalette.ColorRole.Accent).name()
+
+    assert f"background-color: {accent}" in picker.shuffle_button.styleSheet()
+    assert picker.shuffle_button.isDefault()

@@ -94,6 +94,7 @@ TRUE_SHUFFLE_TEXT = {  # the word beside the switch, then the line under the tit
     ToggleState.ON: ("On", "Spotify plays what's on in a fair random order."),
     ToggleState.STOPPING: ("Off", "Turning off\u2026"),
 }
+ACCENT_TEXT_SWITCH = 140  # an accent at least this light gets black text, a darker one white
 SHUFFLE_TIP = (
     "Rewrite this playlist in a fair random order. Keep date added, in Settings, makes it "
     "slower but keeps each song's date added and any local files."
@@ -457,8 +458,10 @@ class PlaylistPicker(QWidget):
         self.cancel_button.setVisible(False)
         self.shuffle_button = QPushButton("&Shuffle")
         self.shuffle_button.setToolTip(SHUFFLE_TIP)
-        # The window's main button: Windows 11 fills it with the accent colour (V1-3).
+        # The window's main button, filled with the Windows accent colour (V1-3). Qt's
+        # windows11 style only outlines a default button in dark mode, so the fill is set here.
         self.shuffle_button.setDefault(True)
+        self._style_shuffle_button()
         self.shuffle_button.clicked.connect(self.shuffle)
         # After a finished shuffle or Undo: open the playlist in Spotify to play it (#174).
         self.open_button = QPushButton("&Open in Spotify")
@@ -627,11 +630,27 @@ class PlaylistPicker(QWidget):
         self.spotify_logo.setIcon(pixmap)
         self.spotify_logo.setIconSize(pixmap.deviceIndependentSize().toSize())
 
+    def _style_shuffle_button(self) -> None:
+        """Fill Shuffle with the accent colour, with text that reads on it; plain when greyed."""
+        palette = self.palette()
+        fill = palette.color(QPalette.ColorRole.Accent)
+        text = "#000000" if fill.lightness() >= ACCENT_TEXT_SWITCH else "#ffffff"
+        ring = palette.color(QPalette.ColorRole.Text).name()
+        self.shuffle_button.setStyleSheet(
+            f"QPushButton:enabled {{ background-color: {fill.name()}; color: {text};"
+            f" border: 1px solid {fill.darker(115).name()}; border-radius: 4px;"
+            " padding: 5px 16px; }"
+            f"QPushButton:enabled:hover {{ background-color: {fill.lighter(108).name()}; }}"
+            f"QPushButton:enabled:pressed {{ background-color: {fill.darker(110).name()}; }}"
+            f"QPushButton:enabled:focus {{ border: 2px solid {ring}; }}"
+        )
+
     def changeEvent(self, event: QEvent) -> None:
-        """Redraw the logo when Windows switches between light and dark mode."""
+        """Redraw the logo and Shuffle's fill when Windows switches between light and dark."""
         super().changeEvent(event)
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
             self._draw_logo()
+            self._style_shuffle_button()
 
     def open_in_spotify(self) -> None:
         if self._open_target is not None and not self._open(self._open_target.id):
