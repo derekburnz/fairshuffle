@@ -15,7 +15,14 @@ from PySide6.QtWidgets import QApplication
 from fairshuffle.spotify.images import best_image, is_image_url
 from fairshuffle.spotify.playlists import _playlist  # pyright: ignore[reportPrivateUsage]
 from fairshuffle.ui import covers
-from fairshuffle.ui.covers import MAX_BYTES, MAX_RUNNING, STORED_SIZE, CoverLoader, fetch_cover
+from fairshuffle.ui.covers import (
+    MAX_BYTES,
+    MAX_RUNNING,
+    MAX_SIDE,
+    STORED_SIZE,
+    CoverLoader,
+    fetch_cover,
+)
 
 COVER = "https://i.scdn.co/image/fakecover1"
 
@@ -230,3 +237,17 @@ def test_no_link_or_a_foreign_link_downloads_nothing(
 ) -> None:
     assert loader.cover(url) is None
     assert jobs.jobs == []
+
+
+def test_a_picture_too_big_to_be_a_cover_is_never_decoded(
+    qapp: QApplication, gets: FakeGet
+) -> None:
+    gets.reply = FakeReply(body=png(MAX_SIDE + 1, 10))
+
+    assert fetch_cover(COVER) is None
+
+
+def test_only_cover_picture_formats_are_read(qapp: QApplication, gets: FakeGet) -> None:
+    gets.reply = FakeReply(body=b"GIF89a" + b"\x00" * 64, kind="image/gif")
+
+    assert fetch_cover(COVER) is None

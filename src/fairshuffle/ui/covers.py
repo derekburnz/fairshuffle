@@ -7,8 +7,9 @@ are kept in memory only, shrunk to the size the row draws, for as long as FairSh
 
 Only https links on Spotify's image hosts are fetched (spotify/images.py), with no sign-in token
 and no redirects, so nothing else can be reached and the token never leaves for the image
-servers. A reply bigger than MAX_BYTES, one that isn't an image or one Qt can't read is dropped
-and the row keeps its plain placeholder. Links are never logged.
+servers. A reply bigger than MAX_BYTES, one that isn't a JPEG, PNG or WebP picture of at most
+MAX_SIDE pixels a side, or one Qt can't read is dropped and the row keeps its plain placeholder.
+Links are never logged.
 """
 
 from __future__ import annotations
@@ -18,8 +19,8 @@ from collections import OrderedDict, deque
 from collections.abc import Callable
 
 import requests
-from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, Signal
+from PySide6.QtGui import QImage, QImageReader
 
 from fairshuffle import __version__
 from fairshuffle.spotify.images import is_image_url
@@ -32,6 +33,8 @@ MAX_BYTES = 1_000_000  # Spotify's largest cover (640 x 640 JPEG) is far smaller
 MAX_KEPT = 1_000  # covers kept in memory; the oldest goes first after that
 STORED_SIZE = 120  # pixels: a 40-pixel cover at 300% display scale
 TIMEOUT = (5, 10)  # seconds to connect, then between bytes
+MAX_SIDE = 3_000  # pixels; Spotify's covers are 640 at most
+IMAGE_FORMATS = (b"jpeg", b"png", b"webp")  # what Spotify serves covers as; nothing else is read
 
 Fetch = Callable[[str], QImage | None]
 
@@ -61,7 +64,17 @@ def fetch_cover(url: str) -> QImage | None:
     except requests.RequestException as error:
         log.info("Couldn't download a playlist cover (%s)", type(error).__name__)
         return None
-    image = QImage.fromData(bytes(data))
+    # Check the picture's size before decoding it, so a small file can't unpack into a huge one.
+    buffer = QBuffer()
+    buffer.setData(QByteArray(bytes(data)))
+    buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+    reader = QImageReader(buffer)
+    size = reader.size()
+    if reader.format().data() not in IMAGE_FORMATS or not size.isValid():
+        return None
+    if size.width() > MAX_SIDE or size.height() > MAX_SIDE:
+        return None
+    image = reader.read()
     if image.isNull():
         return None
     # Shrunk, never cropped: Spotify's design rules keep cover art whole.
