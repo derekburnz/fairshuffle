@@ -31,7 +31,7 @@ PLAY_TIP = (
 UNDONE = "The order from before the shuffle is back."
 TRUE_SHUFFLE = "&True Shuffle"
 TRUE_SHUFFLE_TIP = (
-    "Play the playlist you have on in Spotify in a fair random order, without changing it. "
+    "Play your playlists in Spotify in a fair random order, without changing them. "
     "Untick to go back to normal."
 )
 TRUE_SHUFFLE_BUSY = {
