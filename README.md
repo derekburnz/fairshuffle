@@ -87,7 +87,7 @@ Pick **Settings** in the tray menu. **Start FairShuffle when I sign in to Window
 
 ### Updates
 
-Pick **Check for updates** in the tray menu at any time. When a newer FairShuffle is out, **Update now** downloads the installer from the GitHub release, checks its SHA-256 checksum, closes FairShuffle, installs the new version over the old one and opens it again; your sign-in and settings stay. The daily check shows a notification instead; click it to open the same window. A portable zip copy, or a run from source, can't update itself and gets **Open download page** instead. FairShuffle 1.0.1 and older don't have the button, so install the first version that does by hand once.
+Pick **Check for updates** in the tray menu, or click it at the foot of the picker beside the version number, at any time. When a newer FairShuffle is out, **Update now** downloads the installer from the GitHub release, checks its SHA-256 checksum, closes FairShuffle, installs the new version over the old one and opens it again; your sign-in and settings stay. The daily check shows a notification instead; click it to open the same window. A portable zip copy, or a run from source, can't update itself and gets **Open download page** instead. FairShuffle 1.0.1 and older don't have the button, so install the first version that does by hand once.
 
 ![The update window: FairShuffle 1.1.0 is available, with What's new, Update now and Close](docs/screenshots/update-window.png)
 

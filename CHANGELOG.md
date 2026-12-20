@@ -7,6 +7,7 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 ### Added
 
 - A **Now playing** panel on the right of the picker shows the song playing in Spotify with its cover, title, artist and time, Previous, Play or Pause and Next buttons, and the songs up next. The **Now playing** button by "Your playlists" hides or shows it, and FairShuffle remembers which. It reads Spotify only while it is on screen, and the buttons need Spotify Premium (V1-10).
+- The foot of the picker shows FairShuffle's version and a **Check for updates** link, the same as the tray menu item (V1-13).
 
 ### Changed
 

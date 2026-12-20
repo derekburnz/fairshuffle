@@ -10,6 +10,7 @@ from fakes.ui_fakes import FakeAccount, HeldJobs
 from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
+from fairshuffle import __version__
 from fairshuffle.storage import settings
 from fairshuffle.ui.now_playing import PANEL_WIDTH, NowPlayingController
 from fairshuffle.ui.picker import PANEL_GAP, WINDOW_SIZE, PlaylistPicker
@@ -113,3 +114,31 @@ def test_without_a_controller_there_is_no_panel_or_button(
 def test_signed_out_the_panel_asks_for_a_sign_in(picker: PlaylistPicker) -> None:
     assert picker.now_playing is not None
     assert "Sign in" in picker.now_playing.message.text()
+
+
+def test_the_foot_shows_the_version_and_checks_for_updates(
+    qtbot: QtBot, account: FakeAccount
+) -> None:
+    checked: list[bool] = []
+    lists = PlaylistController(account, runner=HeldJobs())  # type: ignore[arg-type]
+    shuffles = ShuffleController(account, runner=HeldJobs())  # type: ignore[arg-type]
+    window = PlaylistPicker(
+        account,  # type: ignore[arg-type]
+        lists,
+        shuffles,
+        check_for_updates=lambda: checked.append(True),
+    )
+    qtbot.addWidget(window)
+
+    assert window.version_label.text() == f"FairShuffle {__version__}"
+    assert window.updates_button is not None
+    assert window.updates_button.text().replace("&", "") == "Check for updates"
+    window.updates_button.click()
+    assert checked == [True]
+
+
+def test_without_updates_there_is_only_the_version(qtbot: QtBot, account: FakeAccount) -> None:
+    window = make_picker(qtbot, account, None)
+
+    assert window.updates_button is None
+    assert window.version_label.text() == f"FairShuffle {__version__}"
