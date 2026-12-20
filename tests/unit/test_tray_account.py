@@ -61,7 +61,7 @@ def test_the_account_lines_come_first_in_the_menu(tray: TrayIcon) -> None:
         (
             AccountStatus(AccountState.SIGNED_OUT),
             "Not signed in to Spotify",
-            "&Sign in to Spotify…",
+            "&Sign in to Spotify",
         ),
         (
             AccountStatus(AccountState.SIGNING_IN),
@@ -77,12 +77,12 @@ def test_the_account_lines_come_first_in_the_menu(tray: TrayIcon) -> None:
         (
             AccountStatus(AccountState.SIGN_IN_AGAIN),
             "Your Spotify sign-in has expired",
-            "&Sign in again…",
+            "&Sign in again",
         ),
         (
             AccountStatus(AccountState.SETUP_NEEDED),
             "Not connected to a Spotify app yet",
-            "&Set up FairShuffle…",
+            "&Set up FairShuffle",
         ),
         (
             AccountStatus(AccountState.UNAVAILABLE),
@@ -158,7 +158,7 @@ def test_a_sign_in_without_playback_control_offers_to_allow_it(
     assert labels(tray)[:3] == [
         "Signed in to Spotify",
         "Sign &out",
-        "Allow &playback control…",
+        "Allow &playback control",
     ]
     tray.playback_action.trigger()
     assert calls == ["sign_in"]

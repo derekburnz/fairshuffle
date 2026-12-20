@@ -179,7 +179,7 @@ def test_the_tray_opens_setup_once_when_no_client_id_is_found(
     assert not first.isVisible()  # not again on its own; a message instead
     assert shown == ["Not set up."]
     account._status = AccountStatus(AccountState.SETUP_NEEDED)  # as the controller would be
-    tray.account_action.trigger()  # "Set up FairShuffle..."
+    tray.account_action.trigger()  # "Set up FairShuffle"
     assert first.isVisible()
     first.hide()
     tray.hide()
