@@ -4,9 +4,15 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+
+- Each playlist in the picker shows its Spotify cover picture, so you can find it at a glance. Covers download only for the rows on screen, and the Spotify logo beside the list opens the selected playlist in Spotify (V1-2).
+- A True Shuffle switch at the top of the picker. It is the same switch as the tray menu's True Shuffle and says On or Off beside it (V1-3).
+
 ### Changed
 
 - Tray menu items and the Settings window's "Change Spotify app" button no longer end in three dots (V1-1).
+- A cleaner picker: two-line rows with the item count under the name, "Your playlists" as the heading and Shuffle as the accent-coloured main button. "Signed in as" now shows only in the tray menu and Keep date added only in Settings (V1-3).
 
 ## [1.0.1] - 2026-12-19
 

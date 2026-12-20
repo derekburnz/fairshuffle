@@ -118,7 +118,7 @@ def check() -> int:
         if picker is None:
             raise Stop("The picker didn't open.")
         wait_until(app, lambda: playlists.status.state is PlaylistsState.READY, 60, "playlists")
-        print(f"Picker: {picker.account_label.text()!r}, status {picker.status_label.text()!r}")
+        print(f"Picker status: {picker.status_label.text()!r}")
 
         owner = user_id(client)
         matches = [
@@ -182,7 +182,7 @@ def check() -> int:
             return after
 
         # 1. Fast shuffle
-        picker.keep_date_added.setChecked(False)
+        shuffles.set_keep_date_added(False)
         app.processEvents()
         before = [item.uri for item in read_playlist_items(client, target.id)]
         after = run("1. Shuffle (fast)", "shuffle_button", FAST_SECONDS)
@@ -199,13 +199,13 @@ def check() -> int:
         print(f"\nUndo enabled before pressing: {picker.undo_button.isEnabled()}")
         after = run("2. Undo", "undo_button", KEEP_ORDER_SECONDS)
         if finished[-1].outcome.result.name == "NEEDS_CONFIRM":
-            # The Undo dialog has no keep-order choice, so do what a user would: tick the box
-            # and press Undo again.
+            # The Undo dialog has no keep-order choice, so do what a user would: tick
+            # Keep date added in Settings and press Undo again.
             print("  Undo asked first; ticking Keep date added and pressing Undo again")
-            picker.keep_date_added.setChecked(True)
+            shuffles.set_keep_date_added(True)
             app.processEvents()
             after = run("2b. Undo (keep date added)", "undo_button", KEEP_ORDER_SECONDS)
-            picker.keep_date_added.setChecked(False)
+            shuffles.set_keep_date_added(False)
             app.processEvents()
         ok = finished[-1].outcome.result.name == "DONE" and after == before
         results.append(("Undo", ok))
@@ -215,7 +215,7 @@ def check() -> int:
         )
 
         # 3. Keep date added
-        picker.keep_date_added.setChecked(True)
+        shuffles.set_keep_date_added(True)
         app.processEvents()
         saved = settings.load().keep_date_added
         print(f"\nKeep date added ticked; saved to settings.json: {saved}")
