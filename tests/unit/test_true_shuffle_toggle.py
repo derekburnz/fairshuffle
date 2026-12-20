@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -24,10 +25,15 @@ from fairshuffle.ui import true_shuffle as toggle_module
 from fairshuffle.ui.account import UNEXPECTED, AccountState, AccountStatus
 from fairshuffle.ui.tray import TRUE_SHUFFLE, TrayIcon
 from fairshuffle.ui.true_shuffle import (
+    HAND_OVER_EARLY_MS,
+    HAND_OVER_FAILED,
     NEEDS_PLAYBACK_SIGN_IN,
     NOT_SIGNED_IN,
+    ON,
     START_FAILED,
     STOP_FAILED,
+    WAITING,
+    WAITING_FOR_YOURS,
     ToggleState,
     ToggleStatus,
     TrueShuffleController,
@@ -43,24 +49,33 @@ def session(**changes: Any) -> true_shuffle.Session:
         "left_for_later": 0,
         "shuffle_was_on": True,
         "device_id": "fake-device-1",
-        "confirmed": True,
+        "waiting_on": "spotify:track:fakesong3",
     }
     values.update(changes)
     return true_shuffle.Session(**values)
+
+
+Seen = true_shuffle.Seen
+Look = true_shuffle.Look
 
 
 class FakeSessions:
     """Stands in for shuffle/session.py: records calls, returns or raises what the test sets."""
 
     def __init__(self) -> None:
-        self.started = 0
+        self.started: list[true_shuffle.Session | None] = []  # the previous session of each
         self.stopped: list[true_shuffle.Session] = []
+        self.handed: list[true_shuffle.Session] = []
         self.start_result: object = session()
         self.stop_result: object = True
-        self.still_ours: object = True
+        self.hand_over_result: object = None  # None: the session, handed over
+        self.seen: object = Look(Seen.PLAYING_OUT, ms_left=None)  # paused, by default
+        self.wanted: list[bool] = []
 
-    def start(self, _client: object) -> true_shuffle.Session:
-        self.started += 1
+    def start(
+        self, _client: object, previous: true_shuffle.Session | None = None
+    ) -> true_shuffle.Session:
+        self.started.append(previous)
         if isinstance(self.start_result, BaseException):
             raise self.start_result
         return self.start_result  # type: ignore[return-value]
@@ -71,13 +86,25 @@ class FakeSessions:
             raise self.stop_result
         return bool(self.stop_result)
 
+    def hand_over(
+        self, _client: object, waiting: true_shuffle.Session, sleep: Any, still_wanted: Any
+    ) -> object:
+        self.handed.append(waiting)
+        self.wanted.append(still_wanted())
+        if isinstance(self.hand_over_result, BaseException):
+            raise self.hand_over_result
+        if self.hand_over_result is None:
+            return replace(waiting, handed_over=True, confirmed=True)
+        return self.hand_over_result
+
 
 @pytest.fixture
 def sessions(monkeypatch: pytest.MonkeyPatch) -> FakeSessions:
     fake = FakeSessions()
     monkeypatch.setattr(true_shuffle, "start", fake.start)
     monkeypatch.setattr(true_shuffle, "stop", fake.stop)
-    monkeypatch.setattr(toggle_module, "_still_ours", lambda _client, _session: fake.still_ours)
+    monkeypatch.setattr(true_shuffle, "hand_over", fake.hand_over)
+    monkeypatch.setattr(toggle_module, "_look", lambda _client, _session: fake.seen)
     return fake
 
 
@@ -109,7 +136,22 @@ def states(seen: list[ToggleStatus]) -> list[ToggleState]:
     return [status.state for status in seen]
 
 
-def test_ticking_it_starts_a_true_shuffle(
+def settle(jobs: HeldJobs) -> None:
+    """Run every job waiting, and any job those add, as the thread pool would."""
+    for _ in range(20):
+        if not jobs.jobs:
+            return
+        jobs.release()
+    raise AssertionError("jobs kept coming")
+
+
+def turned_on(toggle: TrueShuffleController, jobs: HeldJobs) -> None:
+    toggle.toggle(True)
+    settle(jobs)
+    assert toggle.status.state is ToggleState.ON
+
+
+def test_ticking_it_deals_an_order_for_the_end_of_the_song(
     toggle: TrueShuffleController, jobs: HeldJobs, seen: list[ToggleStatus], sessions: FakeSessions
 ) -> None:
     toggle.toggle(True)
@@ -118,23 +160,28 @@ def test_ticking_it_starts_a_true_shuffle(
     jobs.release()
 
     assert states(seen) == [ToggleState.STARTING, ToggleState.ON]
-    assert seen[-1].message is not None and "2 songs in a fair random order" in seen[-1].message
-    assert sessions.started == 1
+    assert seen[-1].title == ON
+    assert seen[-1].message is not None
+    assert "2 songs in a fair random order, from the end of the song playing now" in (
+        seen[-1].message
+    )
+    assert sessions.started == [None]
     assert toggle.watch_timer.isActive()
+    assert len(jobs.jobs) == 1  # and a first look at Spotify straight away
 
 
 def test_unticking_it_goes_back_to_normal(
     toggle: TrueShuffleController, jobs: HeldJobs, seen: list[ToggleStatus], sessions: FakeSessions
 ) -> None:
-    toggle.toggle(True)
-    jobs.release()
+    turned_on(toggle, jobs)
 
     toggle.toggle(False)
-    jobs.release()
+    settle(jobs)
 
     assert states(seen)[-2:] == [ToggleState.STOPPING, ToggleState.OFF]
     assert sessions.stopped == [sessions.start_result]
     assert not toggle.watch_timer.isActive()
+    assert not toggle.hand_over_timer.isActive()
 
 
 def test_a_start_spotify_refuses_says_why_and_stays_off(
@@ -143,7 +190,7 @@ def test_a_start_spotify_refuses_says_why_and_stays_off(
     sessions.start_result = NoActiveDevice("Open the Spotify app first.")
 
     toggle.toggle(True)
-    jobs.release()
+    settle(jobs)
 
     assert seen[-1] == ToggleStatus(
         ToggleState.OFF, "Open the Spotify app first.", START_FAILED, warning=True
@@ -157,7 +204,7 @@ def test_a_bug_of_ours_shows_a_fixed_message(
     sessions.start_result = KeyError("fakesong1")
 
     toggle.toggle(True)
-    jobs.release()
+    settle(jobs)
 
     assert seen[-1] == ToggleStatus(ToggleState.OFF, UNEXPECTED, START_FAILED, warning=True)
 
@@ -171,9 +218,6 @@ def test_a_bug_of_ours_shows_a_fixed_message(
         (NoActiveDevice(player.NO_DEVICE), player.NO_DEVICE),
         (PremiumRequired(player.PREMIUM), player.PREMIUM),
         (DeviceRestricted(player.RESTRICTED), player.RESTRICTED),
-        (true_shuffle.NothingToPlay(true_shuffle.NOT_A_PLAYLIST), true_shuffle.NOT_A_PLAYLIST),
-        (true_shuffle.NothingToPlay(true_shuffle.NOT_YOURS), true_shuffle.NOT_YOURS),
-        (true_shuffle.NothingToPlay(true_shuffle.ONLY_LOCAL), true_shuffle.ONLY_LOCAL),
         (
             PlayerRefused("Spotify refused that playback command."),
             "Spotify refused that playback command.",
@@ -185,9 +229,6 @@ def test_a_bug_of_ours_shows_a_fixed_message(
         "no-spotify-app",
         "not-premium",
         "restricted-device",
-        "nothing-playing",
-        "someone-elses-playlist",
-        "only-local-files",
         "refused",
         "rate-limited",
         "signed-out-by-spotify",
@@ -204,7 +245,7 @@ def test_each_player_state_has_its_own_message(
     sessions.start_result = error
 
     toggle.toggle(True)
-    jobs.release()
+    settle(jobs)
 
     status = seen[-1]
     assert status.state is ToggleState.OFF
@@ -213,19 +254,66 @@ def test_each_player_state_has_its_own_message(
     assert status.warning
 
 
+@pytest.mark.parametrize(
+    ("nothing", "message"),
+    [
+        (true_shuffle.NothingToPlay(true_shuffle.NOT_A_PLAYLIST), WAITING),
+        (
+            true_shuffle.NothingToPlay(true_shuffle.NOT_YOURS, "fakeplaylist1"),
+            f"{true_shuffle.NOT_YOURS} {WAITING_FOR_YOURS}",
+        ),
+        (
+            true_shuffle.NothingToPlay(true_shuffle.ONLY_LOCAL, "fakeplaylist1"),
+            f"{true_shuffle.ONLY_LOCAL} {WAITING_FOR_YOURS}",
+        ),
+    ],
+    ids=["nothing-playing", "someone-elses-playlist", "only-local-files"],
+)
+def test_with_nothing_to_deal_yet_it_stays_on_and_waits(
+    toggle: TrueShuffleController,
+    jobs: HeldJobs,
+    seen: list[ToggleStatus],
+    sessions: FakeSessions,
+    nothing: true_shuffle.NothingToPlay,
+    message: str,
+) -> None:
+    sessions.start_result = nothing
+    sessions.seen = Look(Seen.OTHER)
+
+    turned_on(toggle, jobs)
+
+    assert ToggleStatus(ToggleState.ON, message, ON) in seen
+    assert not seen[-1].warning
+    assert toggle.session is None
+    assert toggle.watch_timer.isActive()
+
+
 def test_a_failed_stop_says_why(
     toggle: TrueShuffleController, jobs: HeldJobs, seen: list[ToggleStatus], sessions: FakeSessions
 ) -> None:
-    toggle.toggle(True)
-    jobs.release()
+    turned_on(toggle, jobs)
     sessions.stop_result = SpotifyError("Couldn't reach Spotify.")
 
     toggle.toggle(False)
-    jobs.release()
+    settle(jobs)
 
     assert seen[-1] == ToggleStatus(
         ToggleState.OFF, "Couldn't reach Spotify.", STOP_FAILED, warning=True
     )
+
+
+def test_unticking_while_it_waits_for_a_playlist_sends_nothing(
+    toggle: TrueShuffleController, jobs: HeldJobs, seen: list[ToggleStatus], sessions: FakeSessions
+) -> None:
+    sessions.start_result = true_shuffle.NothingToPlay(true_shuffle.NOT_A_PLAYLIST)
+    sessions.seen = Look(Seen.OTHER)
+    turned_on(toggle, jobs)
+
+    toggle.toggle(False)
+
+    assert seen[-1] == ToggleStatus(ToggleState.OFF)
+    assert sessions.stopped == []
+    assert jobs.jobs == []
 
 
 def test_signed_out_it_asks_to_sign_in(
@@ -262,32 +350,225 @@ def test_clicks_while_it_is_changing_are_ignored(
     assert len(jobs.jobs) == 1
 
 
-def test_it_unticks_itself_when_spotify_moves_on(
+# The hand over at the end of the song (V1-4)
+
+
+def test_the_song_playing_out_sets_the_hand_over_for_its_end(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.seen = Look(Seen.PLAYING_OUT, ms_left=30_000)
+
+    turned_on(toggle, jobs)
+
+    assert toggle.hand_over_timer.isActive()
+    assert toggle.hand_over_timer.isSingleShot()
+    assert toggle.hand_over_timer.interval() == 30_000 - HAND_OVER_EARLY_MS
+
+
+def test_a_song_nearly_over_hands_over_at_once(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.seen = Look(Seen.PLAYING_OUT, ms_left=1_000)
+
+    turned_on(toggle, jobs)
+
+    assert toggle.hand_over_timer.interval() == 0
+
+
+def test_paused_it_waits_with_no_hand_over_set(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.seen = Look(Seen.PLAYING_OUT, ms_left=None)
+
+    turned_on(toggle, jobs)
+
+    assert not toggle.hand_over_timer.isActive()
+    assert toggle.status.state is ToggleState.ON
+
+
+def test_at_the_end_of_the_song_our_order_takes_over(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.seen = Look(Seen.PLAYING_OUT, ms_left=3_000)
+    turned_on(toggle, jobs)
+
+    toggle.hand_over_timer.timeout.emit()
+    settle(jobs)
+
+    assert sessions.handed == [sessions.start_result]
+    assert sessions.wanted == [True]
+    assert toggle.session is not None and toggle.session.handed_over
+    assert toggle.status.state is ToggleState.ON
+
+
+def test_a_hand_over_too_early_sets_the_timer_again(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.seen = Look(Seen.PLAYING_OUT, ms_left=3_000)
+    turned_on(toggle, jobs)
+    sessions.hand_over_result = Look(Seen.PLAYING_OUT, ms_left=10_000)  # the user scrubbed back
+
+    toggle.hand_over_timer.timeout.emit()
+    settle(jobs)
+
+    assert toggle.hand_over_timer.interval() == 10_000 - HAND_OVER_EARLY_MS
+    assert toggle.session is not None and not toggle.session.handed_over
+
+
+def test_a_song_that_comes_on_first_plays_out_instead(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.seen = Look(Seen.SONG_CHANGED, song="spotify:track:fakesong1", ms_left=100_000)
+
+    turned_on(toggle, jobs)
+
+    assert toggle.session is not None
+    assert toggle.session.waiting_on == "spotify:track:fakesong1"
+    assert toggle.session.order == ("spotify:track:fakesong2",)
+    assert toggle.hand_over_timer.interval() == 100_000 - HAND_OVER_EARLY_MS
+
+
+def test_unticked_while_the_hand_over_waits_the_play_is_called_off(
     toggle: TrueShuffleController, jobs: HeldJobs, seen: list[ToggleStatus], sessions: FakeSessions
 ) -> None:
-    toggle.toggle(True)
-    jobs.release()
-    sessions.still_ours = False
+    sessions.seen = Look(Seen.PLAYING_OUT, ms_left=3_000)
+    turned_on(toggle, jobs)
+    toggle.hand_over_timer.timeout.emit()  # the hand over is under way on its worker
 
-    toggle.watch_timer.timeout.emit()
-    jobs.release()
+    toggle.toggle(False)
+    settle(jobs)
 
+    assert sessions.wanted == [False]
     assert seen[-1] == ToggleStatus(ToggleState.OFF)
-    assert sessions.stopped == []  # nothing is sent to Spotify; the user moved on themselves
 
 
-@pytest.mark.parametrize("answer", [True, None], ids=["still-ours", "couldnt-ask"])
-def test_it_stays_on_while_ours_or_when_spotify_cant_be_asked(
-    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions, answer: object
+def test_a_failed_hand_over_turns_it_off_and_says_why(
+    toggle: TrueShuffleController, jobs: HeldJobs, seen: list[ToggleStatus], sessions: FakeSessions
 ) -> None:
-    toggle.toggle(True)
-    jobs.release()
-    sessions.still_ours = answer
+    sessions.seen = Look(Seen.PLAYING_OUT, ms_left=3_000)
+    turned_on(toggle, jobs)
+    sessions.hand_over_result = PlayerRefused("Spotify refused that playback command.")
+
+    toggle.hand_over_timer.timeout.emit()
+    settle(jobs)
+
+    assert seen[-1] == ToggleStatus(
+        ToggleState.OFF,
+        "Spotify refused that playback command.",
+        HAND_OVER_FAILED,
+        warning=True,
+    )
+
+
+def test_one_look_at_a_time(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    turned_on(toggle, jobs)
 
     toggle.watch_timer.timeout.emit()
-    jobs.release()
+    toggle.watch_timer.timeout.emit()
+    toggle.hand_over_timer.timeout.emit()
+
+    assert len(jobs.jobs) == 1
+
+
+# Following the user's playlists while on (V1-5)
+
+
+def test_a_playlist_started_while_on_gets_a_fair_order_of_its_own(
+    toggle: TrueShuffleController, jobs: HeldJobs, seen: list[ToggleStatus], sessions: FakeSessions
+) -> None:
+    turned_on(toggle, jobs)
+    first = toggle.session
+    sessions.seen = Look(Seen.NEW_PLAYLIST, playlist_id="fakeplaylist2")
+    sessions.start_result = session(source_id="fakeplaylist2")
+
+    toggle.watch_timer.timeout.emit()
+    jobs.release()  # the look sees the new playlist
+    sessions.seen = Look(Seen.PLAYING_OUT, ms_left=None)
+    settle(jobs)
+
+    assert sessions.started == [None, first]  # the new one carries the shuffle setting over
+    assert toggle.session is not None and toggle.session.source_id == "fakeplaylist2"
+    assert ToggleState.STARTING not in states(seen)[2:]  # the tick stays on throughout
+    assert seen[-1].state is ToggleState.ON and seen[-1].title == ON
+
+
+def test_ticked_with_nothing_playing_it_takes_the_next_playlist(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.start_result = true_shuffle.NothingToPlay(true_shuffle.NOT_A_PLAYLIST)
+    sessions.seen = Look(Seen.OTHER)
+    turned_on(toggle, jobs)
+    sessions.start_result = session()
+    sessions.seen = Look(Seen.NEW_PLAYLIST, playlist_id="fakeplaylist1")
+
+    toggle.watch_timer.timeout.emit()
+    jobs.release()  # the look sees the new playlist
+    sessions.seen = Look(Seen.PLAYING_OUT, ms_left=None)
+    settle(jobs)
+
+    assert toggle.session == sessions.start_result
+
+
+def test_a_playlist_it_cant_take_is_explained_once_then_left_alone(
+    toggle: TrueShuffleController, jobs: HeldJobs, seen: list[ToggleStatus], sessions: FakeSessions
+) -> None:
+    turned_on(toggle, jobs)
+    sessions.seen = Look(Seen.NEW_PLAYLIST, playlist_id="fakeplaylist2")
+    sessions.start_result = true_shuffle.NothingToPlay(true_shuffle.NOT_YOURS, "fakeplaylist2")
+
+    toggle.watch_timer.timeout.emit()
+    settle(jobs)
+    toggle.watch_timer.timeout.emit()
+    settle(jobs)
+
+    assert len(sessions.started) == 2  # the tick, then the new playlist once
+    assert [status.message for status in seen].count(
+        f"{true_shuffle.NOT_YOURS} {WAITING_FOR_YOURS}"
+    ) == 1
+    assert toggle.status.state is ToggleState.ON
+
+    sessions.seen = Look(Seen.OTHER)  # something else, then that playlist again
+    toggle.watch_timer.timeout.emit()
+    settle(jobs)
+    sessions.seen = Look(Seen.NEW_PLAYLIST, playlist_id="fakeplaylist2")
+    toggle.watch_timer.timeout.emit()
+    settle(jobs)
+
+    assert len(sessions.started) == 3
+
+
+def test_a_failed_fresh_deal_warns_and_stays_on(
+    toggle: TrueShuffleController, jobs: HeldJobs, seen: list[ToggleStatus], sessions: FakeSessions
+) -> None:
+    turned_on(toggle, jobs)
+    sessions.seen = Look(Seen.NEW_PLAYLIST, playlist_id="fakeplaylist2")
+    sessions.start_result = SpotifyError("Couldn't reach Spotify.")
+
+    toggle.watch_timer.timeout.emit()
+    settle(jobs)
+
+    assert seen[-1] == ToggleStatus(
+        ToggleState.ON, "Couldn't reach Spotify.", START_FAILED, warning=True
+    )
+
+
+@pytest.mark.parametrize(
+    "look", [Look(Seen.OTHER), Look(Seen.OURS), None], ids=["something-else", "ours", "couldnt-ask"]
+)
+def test_it_stays_on_whatever_else_spotify_plays(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions, look: object
+) -> None:
+    turned_on(toggle, jobs)
+    sessions.seen = look
+
+    toggle.watch_timer.timeout.emit()
+    settle(jobs)
 
     assert toggle.status.state is ToggleState.ON
+    assert sessions.started == [None]
+    assert not toggle.hand_over_timer.isActive()
 
 
 def test_signing_out_turns_it_off_and_drops_a_late_result(
@@ -299,7 +580,7 @@ def test_signing_out_turns_it_off_and_drops_a_late_result(
     toggle.toggle(True)
 
     account.sign_out()
-    jobs.release()
+    settle(jobs)
 
     assert states(seen) == [ToggleState.STARTING, ToggleState.OFF]
     assert not toggle.watch_timer.isActive()
@@ -309,10 +590,9 @@ def test_signing_out_turns_it_off_and_drops_a_late_result(
     ("changes", "expected"),
     [
         ({"order": ("spotify:track:fakesong1",)}, "1 song in"),
-        ({"left_for_later": 700}, "The other 700 wait for next time"),
+        ({"left_for_later": 700}, "The other 700 wait for next time: start the playlist again"),
         ({"skipped": 1}, "1 local or unavailable song was left out"),
         ({"skipped": 3}, "3 local or unavailable songs were left out"),
-        ({"confirmed": False}, "Spotify hasn't confirmed it yet"),
     ],
 )
 def test_the_on_message_says_what_happened(changes: dict[str, Any], expected: str) -> None:
@@ -357,7 +637,7 @@ def test_the_tick_box_follows_the_toggle(
     assert shown == ["True Shuffle is on"]
 
     tray.true_shuffle_action.trigger()  # unticks it
-    jobs.release()
+    settle(jobs)
     assert not tray.true_shuffle_action.isChecked()
 
 
@@ -372,7 +652,7 @@ def test_a_refused_start_unticks_the_box_and_warns(
     sessions.start_result = NoActiveDevice("Open the Spotify app first.")
 
     tray.true_shuffle_action.trigger()
-    jobs.release()
+    settle(jobs)
 
     assert not tray.true_shuffle_action.isChecked()
     assert shown == ["Open the Spotify app first."]

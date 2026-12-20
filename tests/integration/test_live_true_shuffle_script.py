@@ -223,7 +223,7 @@ def test_step_2_prints_where_the_song_on_sits_by_position_only(
     reads = [line for line in lines if line.strip().startswith("Read ")]
     assert len(reads) == script.SETTLE_READS
     assert all("at 1 of our order" in line and "context none" in line for line in reads)
-    assert any("Our first song is the song that was on: yes" in line for line in lines)
+    assert all("not the one that was on" in line for line in reads)  # it played out first
 
 
 def test_a_refused_command_says_what_spotify_reports_then_stops(

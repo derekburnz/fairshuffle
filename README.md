@@ -66,11 +66,12 @@ True Shuffle needs Spotify Premium, because Spotify only lets apps control playb
 
 1. **The first time only:** if you signed in with v0.5.0 or older, pick **Allow playback control** in the tray menu and approve FairShuffle in the browser once more. It asks for two more permissions: seeing what is playing and controlling playback.
 2. In the Spotify app (on this PC or any device), play one of your playlists as usual. It must be one you made or collaborate on, because Spotify only lets apps read the songs of those.
-3. Right-click the FairShuffle icon and tick **True Shuffle**. The song that is playing carries on from the same point, Spotify's shuffle turns off, and the rest of the playlist follows in a fair random order. A notice says how many songs are in the order.
-4. Go back to Spotify and listen. Next and Previous follow the true shuffle order, and it keeps playing with FairShuffle closed to the tray.
-5. To go back to normal, untick **True Shuffle**. Spotify's shuffle goes back to how you had it, and the playlist carries on from the song that is playing.
+3. Right-click the FairShuffle icon and tick **True Shuffle**. The song that is playing carries on untouched, and when it ends the rest of the playlist follows in a fair random order. Spotify's shuffle turns off. A notice says how many songs are in the order.
+4. Go back to Spotify and listen. Once the fair order has started, Next and Previous follow it, and it keeps playing with FairShuffle closed to the tray.
+5. While True Shuffle is on, start any other playlist of yours in Spotify (or the same one again): FairShuffle notices within a few seconds, lets the song you started play out and then plays that playlist in a fresh fair order. Albums, Liked Songs and podcasts play as usual, and True Shuffle waits for your next playlist.
+6. To go back to normal, untick **True Shuffle**. Spotify's shuffle goes back to how you had it, and the playlist carries on from the song that is playing.
 
-The order is sent to Spotify as a list of songs to play, so nothing is added to your library and the playlist itself is not changed. Local files can't be played this way, so they are left out, and the notice says how many. A very long playlist plays the song that is on plus a fair random pick of the rest; tick True Shuffle again for a fresh pick. If you pick something else in Spotify, the tick box clears itself within a minute.
+The order is sent to Spotify as a list of songs to play, so nothing is added to your library and the playlist itself is not changed. Local files can't be played this way, so they are left out, and the notice says how many. A very long playlist plays a fair random pick of 1,000 songs; start the playlist again for a fresh pick. If you press Next before the first song ends, the song that comes on plays out in its place, so a song is never cut off.
 
 ### Settings
 
@@ -82,7 +83,7 @@ Pick **Settings** in the tray menu. **Start FairShuffle when I sign in to Window
 - **The sign-in page says the redirect URI is invalid**: the Redirect URI in your Spotify app must be exactly the one the setup window shows, `http://127.0.0.1:8888/callback`.
 - **The sign-in page complains about the client**: the Client ID is wrong; enter it again with **Change Spotify app** in Settings.
 - **True Shuffle says "Open the Spotify app…"**: Spotify only takes commands for a device that is active, so open Spotify and press play first.
-- **True Shuffle says "Play one of your playlists in Spotify first"**: it works on the playlist that is playing now, not on albums, Liked Songs or podcasts.
+- **True Shuffle says it takes over when you play one of your playlists**: it works on playlists you made or collaborate on, not on albums, Liked Songs, podcasts or other people's playlists. It stays on and takes over at your next playlist.
 - **True Shuffle says Premium is needed**: playback control is a Premium feature of Spotify's Web API, for every user.
 - **Windows blocks FairShuffle**: it isn't code signed yet (D16), so SmartScreen asks first (**More info**, **Run anyway**). Smart App Control can block unsigned apps outright; building it yourself (see [Building FairShuffle.exe](#building-fairshuffleexe)) works then.
 - **Anything else**: the log is in `%LOCALAPPDATA%\FairShuffle\logs\fairshuffle.log`. Tokens, codes and your home folder are masked before anything is written there.

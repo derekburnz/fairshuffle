@@ -6,11 +6,14 @@ that PC for a minute or two. Steps, each printed with PASS or FAIL:
 
 1. Spotify plays "Shuffle Test" with its own shuffle on, partway into a song (set up by the
    script, as a user would have it).
-2. True Shuffle is ticked through the app's own TrueShuffleController: shuffle off, a song list
-   playing with no context, the same song on at about the same point.
+2. True Shuffle is ticked through the app's own TrueShuffleController: shuffle off, and the
+   song on carries on in the playlist, untouched, with no jump back (V1-4). The script then
+   jumps near the song's end so the hand over comes soon: a song list then plays with no
+   context, from our first song.
 3. Next, Next, Previous, Pause and Resume in Spotify follow our order.
 4. Untick: Spotify's shuffle is back on and "Shuffle Test" plays from the song that was on.
-5. Tick again, then play the playlist straight from Spotify: the once-a-minute watch unticks.
+5. Tick again, let it hand over, then start the playlist again from Spotify while it is on: True
+   Shuffle stays on and deals that playlist a fresh order, the song on untouched (V1-5).
 6. The reason codes Spotify sends now (undocumented since 2026): a pause while paused and a
    command to a device that doesn't exist.
 7. The largest song list one play takes (sets shuffle/session.py MAX_SONGS): lists of the test
@@ -60,6 +63,7 @@ START_AT_MS = 30_000  # step 1 starts partway into a song, as a listener would b
 SETTLE = 2.0  # seconds for Spotify's state to catch up with a command
 POLLS = 10  # reads of the player state while waiting for a change
 SETTLE_READS = 5  # step 2 reads the player this many times, SETTLE / 2 apart, and prints them
+NEAR_THE_END_MS = 5_000  # steps 2 and 5 jump this close to the song's end to bring the hand over
 START_POLLS = 40  # step 1 starts the playlist from idle, which can take Spotify longer
 # Words a Spotify URI is built from. Every other part of one is an ID or a user name.
 URI_WORDS = frozenset(
@@ -133,7 +137,7 @@ def live_check(
     shuffle_before = before.shuffle if before is not None else False
     context = f"spotify:playlist:{playlist_id}"
     account = ScriptAccount(client)
-    toggle = TrueShuffleController(account, runner=run_now)  # type: ignore[arg-type]
+    toggle = TrueShuffleController(account, runner=run_now, sleep=sleep)  # type: ignore[arg-type]
     messages: list[str] = []
     toggle.status_changed.connect(lambda status: status.message and messages.append(status.message))
 
@@ -189,7 +193,7 @@ def live_check(
         on_before, at_before = song(state), state.progress_ms or 0
         report.note(f"Song on: {song_picture(client, songs=songs)}")
 
-        emit("2. Tick True Shuffle")
+        emit("2. Tick True Shuffle: the song on plays out, then our order takes over")
         began = time.monotonic()
         toggle.toggle(True)
         ticked = toggle.status.state is ToggleState.ON
@@ -199,24 +203,33 @@ def live_check(
         session = toggle.session
         if not ticked or session is None:
             raise Stop("True Shuffle didn't start, so the rest can't run.")
+        sleep(SETTLE)
         state = player.playback_state(client)
         report.check("Spotify's shuffle is off", state is not None and not state.shuffle)
         report.check(
-            "A song list plays (no playlist context)",
-            state is not None and state.context_uri is None,
+            "The playlist plays on until the song ends",
+            state is not None and state.context_uri == context,
         )
         report.check("The song that was on carries on", song(state) == on_before)
         progress = state.progress_ms if state is not None else None
         report.check(
-            "At about the same point in it",
-            progress is not None and at_before - 1_000 <= progress <= at_before + 20_000,
+            "With no jump back to the start",
+            progress is not None and progress >= at_before,
             f"{at_before / 1000:.0f} s before, {(progress or 0) / 1000:.0f} s after",
         )
-        report.check("Spotify confirmed it before the toggle said on", session.confirmed)
-        report.note(
-            "Our first song is the song that was on: "
-            f"{'yes' if session.order[0] == on_before else 'no'}"
+        report.check("It is left out of our order", on_before not in session.order)
+        handed = hand_over_soon(client, toggle, device.id, sleep)
+        session = toggle.session
+        if session is None:
+            raise Stop("True Shuffle went off before its hand over, so the rest can't run.")
+        state = state_when(lambda s: s.context_uri is None and song(s) == session.order[0])
+        report.check("The hand over came at the song's end", handed and session.handed_over)
+        report.check(
+            "A song list plays (no playlist context)",
+            state is not None and state.context_uri is None,
         )
+        report.check("From our first song", song(state) == session.order[0])
+        report.check("Spotify confirmed it", session.confirmed)
         for read in range(SETTLE_READS):  # what Spotify reports over the next few seconds
             report.note(
                 f"Read {read + 1}: "
@@ -257,12 +270,26 @@ def live_check(
         if not back:
             raise Stop("Spotify isn't playing the test playlist any more, so the rest can't run.")
 
-        emit("5. Tick again, then pick the playlist in Spotify: the toggle clears itself")
+        emit("5. Tick again, hand over, then start the playlist again in Spotify")
         toggle.toggle(True)
+        hand_over_soon(client, toggle, device.id, sleep)
+        first = toggle.session
         player.play(client, context_uri=context, offset=0, device_id=device.id)
-        sleep(SETTLE)
-        toggle.watch_timer.timeout.emit()  # the once-a-minute look, now rather than in a minute
-        report.check("The watch unticks True Shuffle", toggle.status.state is ToggleState.OFF)
+        state = state_when(lambda s: s.context_uri == context and s.item is not None)
+        restarted = song(state)
+        toggle.watch_timer.timeout.emit()  # the look every few seconds, now
+        now = toggle.session
+        report.check("True Shuffle stays on", toggle.status.state is ToggleState.ON)
+        report.check(
+            "It deals the playlist a fresh order",
+            now is not None and now is not first and not now.handed_over,
+        )
+        state = player.playback_state(client)
+        report.check(
+            "The song started in Spotify plays on, untouched",
+            state is not None and state.context_uri == context and song(state) == restarted,
+        )
+        toggle.toggle(False)
 
         emit("6. What Spotify sends back now (reason codes are undocumented)")
         player.pause(client, device.id)
@@ -317,6 +344,7 @@ def live_check(
         raise
     finally:
         toggle.watch_timer.stop()
+        toggle.hand_over_timer.stop()
         for put_back in (
             lambda: player.pause(client, device.id),
             lambda: player.set_shuffle(client, shuffle_before, device.id),
@@ -325,6 +353,26 @@ def live_check(
                 put_back()
         emit(f"Playback paused; Spotify's shuffle put back to {'on' if shuffle_before else 'off'}.")
     return report
+
+
+def hand_over_soon(
+    client: SpotifyClient,
+    toggle: TrueShuffleController,
+    device_id: str | None,
+    sleep: Callable[[float], None],
+) -> bool:
+    """Jump near the end of the song playing out, then let the toggle's own look and hand over
+    run (their timers, fired now: the script has no event loop). True once it handed over."""
+    state = player.playback_state(client)
+    duration = state.item.duration_ms if state is not None and state.item is not None else None
+    if duration is None:
+        return False
+    player.seek(client, max(0, duration - NEAR_THE_END_MS), device_id)
+    sleep(SETTLE / 2)
+    toggle.watch_timer.timeout.emit()  # sets the hand over timer for the end of the song
+    toggle.hand_over_timer.timeout.emit()  # and fire it now; it waits for the end itself
+    session = toggle.session
+    return session is not None and session.handed_over
 
 
 def player_picture(client: SpotifyClient, context: str) -> str:
