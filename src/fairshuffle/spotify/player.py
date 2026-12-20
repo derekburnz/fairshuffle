@@ -8,7 +8,9 @@ which keeps playing (and keeps following Next and Previous) after FairShuffle is
 Endpoints (Spotify docs, re-checked 2026-10-25, see the spotify-api-notes skill, Player
 section): GET /me/player and GET /me/player/devices need user-read-playback-state; PUT
 /me/player/shuffle, PUT /me/player/play, PUT /me/player/pause, POST /me/player/next and POST
-/me/player/previous need user-modify-playback-state and a Premium account. Every command page
+/me/player/previous need user-modify-playback-state and a Premium account. GET /me/player/queue
+(re-checked 2026-12-20, with the December 2026 changelog) needs only user-read-playback-state and
+documents no limit on how many songs it lists. Every command page
 says "The order of execution is not guaranteed when you use this API with other Player API
 endpoints", so callers read the state back after a sequence of commands (shuffle/session.py).
 
@@ -119,6 +121,35 @@ def playback_state(client: SpotifyClient) -> PlaybackState | None:
         context_uri=context_uri if _is_context_uri(context_uri) else None,
         item=_now_playing(data.get("item")),
         progress_ms=progress if _is_count(progress) else None,
+    )
+
+
+@dataclass(frozen=True)
+class Queue:
+    """What GET /me/player/queue says: the song on now and the songs Spotify plays next, in
+    order. Spotify decides how many it lists (not documented); FairShuffle keeps the first
+    MAX_QUEUE_SHOWN, which is all the now playing panel has room for."""
+
+    current: NowPlaying | None
+    upcoming: tuple[NowPlaying, ...] = field(repr=False)
+
+
+MAX_QUEUE_SHOWN = 20
+
+
+def queue(client: SpotifyClient) -> Queue:
+    """The user's queue. Empty when nothing is playing; ads and unknown items are left out."""
+    data = client.get("/me/player/queue")
+    entries = data.get("queue") if data else None
+    upcoming: list[NowPlaying] = []
+    for entry in entries if isinstance(entries, list) else []:
+        if len(upcoming) == MAX_QUEUE_SHOWN:
+            break
+        if (song := _now_playing(entry)) is not None:
+            upcoming.append(song)
+    return Queue(
+        current=_now_playing(data.get("currently_playing")) if data else None,
+        upcoming=tuple(upcoming),
     )
 
 
