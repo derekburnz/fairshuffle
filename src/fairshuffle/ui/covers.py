@@ -32,6 +32,7 @@ MAX_RUNNING = 4  # downloads at once, so covers never crowd out the Spotify call
 MAX_BYTES = 1_000_000  # Spotify's largest cover (640 x 640 JPEG) is far smaller
 MAX_KEPT = 1_000  # covers kept in memory; the oldest goes first after that
 STORED_SIZE = 120  # pixels: a 40-pixel cover at 300% display scale
+LARGE_SIZE = 640  # pixels: the now playing panel's big cover, Spotify's largest
 TIMEOUT = (5, 10)  # seconds to connect, then between bytes
 MAX_SIDE = 3_000  # pixels; Spotify's covers are 640 at most
 IMAGE_FORMATS = (b"jpeg", b"png", b"webp")  # what Spotify serves covers as; nothing else is read
@@ -39,8 +40,9 @@ IMAGE_FORMATS = (b"jpeg", b"png", b"webp")  # what Spotify serves covers as; not
 Fetch = Callable[[str], QImage | None]
 
 
-def fetch_cover(url: str) -> QImage | None:
-    """Download one cover and shrink it to STORED_SIZE, or None. Runs on a worker thread."""
+def fetch_cover(url: str, side: int = STORED_SIZE) -> QImage | None:
+    """Download one cover and shrink it to fit side by side pixels (never grown), or None.
+    Runs on a worker thread."""
     if not is_image_url(url):
         return None
     try:
@@ -78,9 +80,11 @@ def fetch_cover(url: str) -> QImage | None:
     if image.isNull():
         return None
     # Shrunk, never cropped: Spotify's design rules keep cover art whole.
+    if image.width() <= side and image.height() <= side:
+        return image
     return image.scaled(
-        STORED_SIZE,
-        STORED_SIZE,
+        side,
+        side,
         Qt.AspectRatioMode.KeepAspectRatio,
         Qt.TransformationMode.SmoothTransformation,
     )
@@ -94,12 +98,13 @@ class CoverLoader(QObject):
     def __init__(
         self,
         runner: Runner = run_in_thread_pool,
-        fetch: Fetch = fetch_cover,
+        fetch: Fetch | None = None,
         parent: QObject | None = None,
+        size: int = STORED_SIZE,
     ) -> None:
         super().__init__(parent)
         self._run = runner
-        self._fetch = fetch
+        self._fetch: Fetch = fetch if fetch is not None else lambda url: fetch_cover(url, size)
         self._covers: OrderedDict[str, QImage] = OrderedDict()
         self._failed: set[str] = set()  # links that gave no picture; not asked again
         self._waiting: deque[str] = deque()

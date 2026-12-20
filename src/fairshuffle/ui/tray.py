@@ -13,6 +13,7 @@ from fairshuffle.storage.startup import StartWithWindows
 from fairshuffle.ui.about import build_about_box
 from fairshuffle.ui.account import AccountController, AccountState, AccountStatus
 from fairshuffle.ui.icons import taskbar_is_light, tray_icon
+from fairshuffle.ui.now_playing import NowPlayingController
 from fairshuffle.ui.picker import UNTITLED, PlaylistPicker, quoted
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.settings_window import SettingsWindow
@@ -93,6 +94,7 @@ class TrayIcon(QSystemTrayIcon):
         startup: StartWithWindows | None = None,
         offer_setup: bool = True,
         updates: UpdateController | None = None,
+        now_playing: NowPlayingController | None = None,
     ) -> None:
         super().__init__(parent)
         self._startup = startup
@@ -118,6 +120,7 @@ class TrayIcon(QSystemTrayIcon):
         self._playlists = playlists
         self._shuffles = shuffles
         self._true_shuffle = true_shuffle
+        self._now_playing = now_playing
         self._about_box: QMessageBox | None = None
         self._updates = updates
         self._update_window: UpdateWindow | None = None
@@ -261,7 +264,11 @@ class TrayIcon(QSystemTrayIcon):
             return  # the item is only in the menu with all three
         if self._picker is None:
             self._picker = PlaylistPicker(
-                account, playlists, shuffles, true_shuffle=self._true_shuffle
+                account,
+                playlists,
+                shuffles,
+                true_shuffle=self._true_shuffle,
+                now_playing=self._now_playing,
             )
         self._picker.open()
 

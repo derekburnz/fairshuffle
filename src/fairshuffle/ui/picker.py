@@ -69,10 +69,12 @@ from PySide6.QtWidgets import (
 
 from fairshuffle.shuffle.runner import Mode, Result
 from fairshuffle.spotify.models import Playlist
+from fairshuffle.storage import settings
 from fairshuffle.ui.a11y import announce
 from fairshuffle.ui.account import AccountController, AccountState, AccountStatus
 from fairshuffle.ui.covers import CoverLoader
 from fairshuffle.ui.links import Opener, open_in_spotify
+from fairshuffle.ui.now_playing import PANEL_WIDTH, NowPlayingController, NowPlayingPanel
 from fairshuffle.ui.playlists import PlaylistController, PlaylistsState, PlaylistsStatus
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController
 from fairshuffle.ui.spotify_logo import logo_pixmap
@@ -125,6 +127,8 @@ COVER_SIZE = 40  # pixels: the cover drawn at the start of each row (V1-2, V1-3)
 COVER_RADIUS = 4  # Spotify's design rules: round cover corners 4 pixels on small screens
 LOGO_WIDTH = 70  # the smallest the Spotify logo may be drawn (spotify_logo.MIN_WIDTH)
 LOGO_TIP = "Covers and playlists from Spotify. Click to open the selected playlist in Spotify."
+NOW_PLAYING_TIP = "Show or hide what Spotify is playing, with pause, skip and the songs up next."
+PANEL_GAP = 1  # the line between the list and the now playing panel
 
 
 def count_text(count: int | None) -> str:
@@ -379,6 +383,8 @@ class PlaylistPicker(QWidget):
         opener: Opener | None = None,
         covers: CoverLoader | None = None,
         true_shuffle: TrueShuffleController | None = None,
+        now_playing: NowPlayingController | None = None,
+        now_playing_panel: NowPlayingPanel | None = None,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self._account = account
@@ -486,12 +492,29 @@ class PlaylistPicker(QWidget):
         buttons.addWidget(self.undo_button)
         buttons.addWidget(self.cancel_button)
         buttons.addWidget(self.shuffle_button)
-        layout = QVBoxLayout(self)
+        # The now playing panel sits to the right of everything else (V1-10), with a button by
+        # the heading that shows or hides it; the choice is remembered in settings.json.
+        self.now_playing: NowPlayingPanel | None = now_playing_panel
+        if self.now_playing is None and now_playing is not None:
+            self.now_playing = NowPlayingPanel(now_playing)
+        self.now_playing_button: QToolButton | None = None
+        self.panel_line: QFrame | None = None
+        heading_row = QHBoxLayout()
+        heading_row.addWidget(self.heading, stretch=1)
+        if self.now_playing is not None:
+            self.now_playing_button = QToolButton()
+            self.now_playing_button.setText("Now playing")
+            self.now_playing_button.setCheckable(True)
+            self.now_playing_button.setToolTip(NOW_PLAYING_TIP)
+            self.now_playing_button.setAccessibleName("Show now playing")
+            heading_row.addWidget(self.now_playing_button)
+
+        layout = self.column = QVBoxLayout()  # everything but the now playing panel
         layout.setContentsMargins(16, 12, 16, 16)
         layout.setSpacing(10)
         if self.true_shuffle is not None:
             layout.addWidget(self.true_shuffle)
-        layout.addWidget(self.heading)
+        layout.addLayout(heading_row)
         layout.addWidget(self.search)
         layout.addWidget(self.body, stretch=1)
         status_row = QHBoxLayout()
@@ -500,6 +523,21 @@ class PlaylistPicker(QWidget):
         layout.addLayout(status_row)
         layout.addWidget(self.progress_bar)
         layout.addLayout(buttons)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addLayout(layout, stretch=1)
+        if self.now_playing is not None and self.now_playing_button is not None:
+            self.panel_line = QFrame()  # a thin line in the window's divider colour
+            self.panel_line.setFixedWidth(PANEL_GAP)
+            self.panel_line.setStyleSheet("background: palette(mid);")
+            outer.addWidget(self.panel_line)
+            outer.addWidget(self.now_playing)
+            shown = settings.load().show_now_playing
+            self.now_playing_button.setChecked(shown)
+            self._place_panel(shown)
+            self.resize(self.width() + (PANEL_WIDTH + PANEL_GAP if shown else 0), self.height())
+            self.now_playing_button.toggled.connect(self.show_now_playing)
 
         account.status_changed.connect(self.show_account_status)
         playlists.status_changed.connect(self.show_playlists)
@@ -507,6 +545,31 @@ class PlaylistPicker(QWidget):
         shuffles.finished.connect(self.show_finished)
         self.show_account_status(account.status)
         self.show_playlists(playlists.status)
+
+    def show_now_playing(self, shown: bool) -> None:
+        """Show or hide the now playing panel, widening or narrowing the window to fit, and
+        remember the choice. A hidden panel reads nothing from Spotify."""
+        if self.now_playing is None or self.now_playing.isHidden() != shown:
+            return
+        change = PANEL_WIDTH + PANEL_GAP
+        width = self.width() + (change if shown else -change)  # before the layout grows it
+        self._place_panel(shown)
+        outer = self.layout()
+        if outer is not None:  # the new minimum width first, so a narrower window is allowed
+            outer.activate()
+        self.resize(width, self.height())
+        settings.save(settings.changed(show_now_playing=shown))
+
+    def _place_panel(self, shown: bool) -> None:
+        if self.now_playing is not None and self.panel_line is not None:
+            self.now_playing.setVisible(shown)
+            self.panel_line.setVisible(shown)
+        if self.now_playing_button is not None:
+            self.now_playing_button.setChecked(shown)
+            self.now_playing_button.setArrowType(
+                Qt.ArrowType.RightArrow if shown else Qt.ArrowType.LeftArrow
+            )
+            self.now_playing_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
 
     def open(self) -> None:
         """Show the window in front, with focus in the search box, and load the list if needed."""

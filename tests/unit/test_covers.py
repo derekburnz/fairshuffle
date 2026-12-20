@@ -16,6 +16,7 @@ from fairshuffle.spotify.images import best_image, is_image_url
 from fairshuffle.spotify.playlists import _playlist  # pyright: ignore[reportPrivateUsage]
 from fairshuffle.ui import covers
 from fairshuffle.ui.covers import (
+    LARGE_SIZE,
     MAX_BYTES,
     MAX_RUNNING,
     MAX_SIDE,
@@ -251,3 +252,28 @@ def test_only_cover_picture_formats_are_read(qapp: QApplication, gets: FakeGet) 
     gets.reply = FakeReply(body=b"GIF89a" + b"\x00" * 64, kind="image/gif")
 
     assert fetch_cover(COVER) is None
+
+
+def test_a_big_cover_is_kept_at_its_own_size_never_grown(qapp: QApplication, gets: FakeGet) -> None:
+    image = fetch_cover(COVER, LARGE_SIZE)
+
+    assert image is not None
+    assert (image.width(), image.height()) == (300, 300)
+
+
+def test_a_loader_for_big_covers_asks_for_the_big_size(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[int] = []
+
+    def fake_fetch(_url: str, side: int = STORED_SIZE) -> QImage:
+        asked.append(side)
+        return cover_image()
+
+    monkeypatch.setattr("fairshuffle.ui.covers.fetch_cover", fake_fetch)
+    jobs = HeldJobs()
+    loader = CoverLoader(runner=jobs, size=LARGE_SIZE)
+    loader.cover(COVER)
+    jobs.release()
+
+    assert asked == [LARGE_SIZE]

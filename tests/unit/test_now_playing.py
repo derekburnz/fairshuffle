@@ -10,23 +10,34 @@ import pytest
 import responses
 from fakes.fake_player import FakePlayer
 from fakes.ui_fakes import FakeAccount, HeldJobs
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
+from pytestqt.qtbot import QtBot
 
 from fairshuffle.auth.oauth import SpotifyAuth, Tokens
 from fairshuffle.config import load_settings
 from fairshuffle.spotify import player
 from fairshuffle.spotify.client import API_BASE, SpotifyClient, new_session
+from fairshuffle.ui.covers import CoverLoader
 from fairshuffle.ui.now_playing import (
     NEEDS_PLAYBACK_SIGN_IN,
+    NEXT_TIP,
     NOT_SIGNED_IN,
     NOTHING_PLAYING,
+    PANEL_WIDTH,
+    PAUSE_TIP,
+    PLAY_TIP,
     POLL_MS,
+    PREVIOUS_TIP,
     QUEUE_EVERY,
     SETTLE_MS,
     Command,
     NowPlayingController,
+    NowPlayingPanel,
     PanelState,
     PanelStatus,
+    minutes,
 )
 
 SONGS = [f"spotify:track:fakesong{number}" for number in range(1, 8)]
@@ -303,3 +314,219 @@ def test_song_titles_stay_out_of_the_status_repr(fake: FakePlayer, account: Fake
 
     assert "Song" not in repr(panel.status)
     assert "Fake Artist" not in repr(panel.status)
+
+
+# The panel -----------------------------------------------------------------------------------
+
+
+class FakePanelController(QObject):
+    """Just what NowPlayingPanel reads from the controller, with the presses recorded."""
+
+    status_changed = Signal(object)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.status = PanelStatus(PanelState.NOTHING_PLAYING, message=NOTHING_PLAYING)
+        self.pressed: list[Command] = []
+        self.watched: list[bool] = []
+
+    def press(self, command: Command) -> None:
+        self.pressed.append(command)
+
+    def watch(self, on: bool) -> None:
+        self.watched.append(on)
+
+    def show(self, status: PanelStatus) -> None:
+        self.status = status
+        self.status_changed.emit(status)
+
+
+def song(number: int, title: str | None = None, ms: int | None = 221_000) -> player.NowPlaying:
+    return player.NowPlaying(
+        f"spotify:track:fakesong{number}",
+        title or f"Fake Song {number}",
+        "Fake Artist",
+        f"https://i.scdn.co/image/fakecover{number}",
+        ms,
+    )
+
+
+def teal() -> QImage:
+    image = QImage(8, 8, QImage.Format.Format_RGB32)
+    image.fill(QColor("teal"))
+    return image
+
+
+@pytest.fixture
+def fake_controller(qapp: QApplication) -> FakePanelController:
+    return FakePanelController()
+
+
+@pytest.fixture
+def opened_songs() -> list[str]:
+    return []
+
+
+@pytest.fixture
+def cover_jobs() -> HeldJobs:
+    return HeldJobs()
+
+
+@pytest.fixture
+def panel(
+    qtbot: QtBot,
+    fake_controller: FakePanelController,
+    opened_songs: list[str],
+    cover_jobs: HeldJobs,
+) -> NowPlayingPanel:
+    def open_song(uri: str) -> bool:
+        opened_songs.append(uri)
+        return True
+
+    widget = NowPlayingPanel(
+        fake_controller,  # type: ignore[arg-type]
+        covers=CoverLoader(runner=cover_jobs, fetch=lambda _url: teal()),
+        small_covers=CoverLoader(runner=cover_jobs, fetch=lambda _url: teal()),
+        open_song=open_song,
+    )
+    qtbot.addWidget(widget)
+    return widget
+
+
+def playing_status(**changes: Any) -> PanelStatus:
+    values: dict[str, Any] = {
+        "state": PanelState.PLAYING,
+        "song": song(1),
+        "is_playing": True,
+        "progress_ms": 84_000,
+        "upcoming": (song(2), song(3)),
+    }
+    values.update(changes)
+    return PanelStatus(**values)
+
+
+def test_nothing_playing_says_so_and_hides_the_buttons(panel: NowPlayingPanel) -> None:
+    panel.show()
+
+    assert panel.message.text() == NOTHING_PLAYING
+    assert panel.controls.isHidden()
+    assert panel.cover.isHidden()
+    assert panel.queue_list.count() == 0
+    assert panel.width() == PANEL_WIDTH
+
+
+def test_a_song_shows_its_cover_names_time_and_whats_next(
+    panel: NowPlayingPanel, fake_controller: FakePanelController, cover_jobs: HeldJobs
+) -> None:
+    panel.show()
+    fake_controller.show(playing_status())
+    assert len(cover_jobs.jobs) == 3  # the big cover, then the two in Up next
+    while cover_jobs.jobs:
+        cover_jobs.release()
+
+    assert panel.title.full_text() == "Fake Song 1"
+    assert panel.artist.full_text() == "Fake Artist"
+    assert panel.elapsed.text() == "1:24"
+    assert panel.length.text() == "3:41"
+    assert panel.time_bar.value() == 84_000
+    assert not panel.controls.isHidden()
+    assert panel.message.isHidden()
+    pixmap = panel.cover.pixmap()
+    assert pixmap.toImage().pixelColor(pixmap.width() // 2, pixmap.height() // 2) == QColor("teal")
+    assert [panel.queue_list.item(row).text() for row in range(2)] == [
+        "Fake Song 2\nFake Artist",
+        "Fake Song 3\nFake Artist",
+    ]
+    assert not panel.queue_list.item(0).icon().isNull()
+    assert panel.play_button.accessibleName() == PAUSE_TIP
+
+
+def test_the_buttons_send_their_commands(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    fake_controller.show(playing_status(is_playing=False))
+    assert panel.play_button.toolTip() == PLAY_TIP
+
+    panel.previous_button.click()
+    panel.play_button.click()
+    panel.next_button.click()
+
+    assert fake_controller.pressed == [Command.PREVIOUS, Command.PLAY_PAUSE, Command.NEXT]
+    assert panel.next_button.toolTip() == NEXT_TIP
+    assert panel.previous_button.accessibleName() == PREVIOUS_TIP
+
+
+def test_the_buttons_wait_while_a_command_runs(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    fake_controller.show(playing_status(busy=True))
+
+    assert not panel.next_button.isEnabled()
+    assert not panel.play_button.isEnabled()
+
+
+def test_it_watches_only_while_on_screen(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    assert fake_controller.watched == []
+
+    panel.show()
+    panel.hide()
+
+    assert fake_controller.watched == [True, False]
+
+
+def test_the_time_moves_between_looks(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    panel.show()
+    fake_controller.show(playing_status(progress_ms=220_500))
+    assert panel.tick_timer.isActive()
+
+    panel.tick_timer.timeout.emit()
+
+    assert panel.elapsed.text() == "3:41"  # never past the end
+    fake_controller.show(playing_status(is_playing=False))
+    assert not panel.tick_timer.isActive()
+
+
+def test_a_long_title_is_cut_with_the_whole_title_in_a_tooltip(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    long_title = "A Very Long Song Title " * 6
+    panel.show()
+    fake_controller.show(playing_status(song=song(1, long_title)))
+
+    assert panel.title.text().endswith("\u2026")
+    assert panel.title.toolTip() == long_title
+    assert panel.width() == PANEL_WIDTH
+
+
+def test_the_spotify_logo_opens_the_song(
+    panel: NowPlayingPanel, fake_controller: FakePanelController, opened_songs: list[str]
+) -> None:
+    assert not panel.spotify_logo.isEnabled()
+    fake_controller.show(playing_status())
+
+    panel.spotify_logo.click()
+
+    assert opened_songs == ["spotify:track:fakesong1"]
+
+
+def test_a_failed_command_is_shown_under_the_song(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    panel.show()
+    fake_controller.show(playing_status(message=player.PREMIUM))
+
+    assert panel.message.text() == player.PREMIUM
+    assert not panel.message.isHidden()
+    assert not panel.cover.isHidden()
+
+
+@pytest.mark.parametrize(
+    ("ms", "text"),
+    [(None, "0:00"), (0, "0:00"), (65_400, "1:05"), (3_725_000, "1:02:05"), (-5, "0:00")],
+)
+def test_minutes(ms: int | None, text: str) -> None:
+    assert minutes(ms) == text

@@ -114,7 +114,7 @@ def teal() -> QImage:
 def test_the_switch_sits_at_the_top_and_says_off(picker: PlaylistPicker) -> None:
     card = picker.true_shuffle
     assert card is not None
-    layout = picker.layout()
+    layout = picker.column
     assert layout is not None and layout.indexOf(card) == 0
     assert not card.switch.isChecked()
     assert card.state_word.text() == "Off"

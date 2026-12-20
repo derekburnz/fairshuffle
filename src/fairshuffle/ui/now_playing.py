@@ -1,4 +1,7 @@
-"""What the Spotify app is playing, with pause, next and previous, for the now playing panel.
+"""The now playing panel beside the picker's list (V1-10): the song on now in the Spotify app with
+its cover, play or pause, next and previous, and the songs coming next.
+
+NowPlayingController reads and commands Spotify; NowPlayingPanel shows what it reports.
 
 FairShuffle still plays no audio: like a network management station polling a switch over SNMP,
 it reads the Spotify app's state every few seconds and sends it commands. The reads run only
@@ -16,13 +19,38 @@ back through a signal, and a generation number drops a result that arrives after
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any
 
-from PySide6.QtCore import QObject, QTimer, Signal
+import shiboken6
+from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QFont,
+    QHideEvent,
+    QIcon,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+    QShowEvent,
+)
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QProgressBar,
+    QSizePolicy,
+    QStyle,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from fairshuffle.spotify import player
 from fairshuffle.spotify.client import SpotifyClient
@@ -34,6 +62,9 @@ from fairshuffle.ui.account import (
     AccountStatus,
     run_in_thread_pool,
 )
+from fairshuffle.ui.covers import LARGE_SIZE, CoverLoader
+from fairshuffle.ui.links import open_song_in_spotify
+from fairshuffle.ui.spotify_logo import logo_pixmap
 
 # How often to look while the panel is on screen: quick enough that a skip in the Spotify app
 # shows within a couple of seconds, at one small read each time.
@@ -45,6 +76,18 @@ NOT_SIGNED_IN = "Sign in to Spotify from the tray menu to see what's playing."
 NEEDS_PLAYBACK_SIGN_IN = 'Pick "Allow playback control" in the tray menu to see what\'s playing.'
 NOTHING_PLAYING = "Nothing is playing. Play something in the Spotify app."
 SIGN_IN_AGAIN = "Spotify needs you to sign in again."
+
+PANEL_WIDTH = 240  # pixels, beside the picker's 440-pixel list column
+COVER_SIDE = 208  # the big cover: the panel's width less its margins
+QUEUE_COVER = 32  # the small covers in Up next
+COVER_RADIUS = 4  # Spotify's design rules: round cover corners 4 pixels on small screens
+LOGO_WIDTH = 70  # the smallest the Spotify logo may be drawn (spotify_logo.MIN_WIDTH)
+TICK_MS = 1_000  # the time bar moves on its own between looks
+PLAY_TIP = "Play in Spotify"
+PAUSE_TIP = "Pause Spotify"
+NEXT_TIP = "Next song"
+PREVIOUS_TIP = "Previous song"
+LOGO_TIP = "Covers and songs from Spotify. Click to open the song playing now in Spotify."
 
 log = logging.getLogger(__name__)
 
@@ -232,6 +275,319 @@ class NowPlayingController(QObject):
     def _set(self, status: PanelStatus) -> None:
         self._status = status
         self.status_changed.emit(status)
+
+
+class ElidedLabel(QLabel):
+    """One line of text that ends in an ellipsis when it doesn't fit, with the whole text in a
+    tooltip, so a long song title never widens the panel."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._full = ""
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def set_full_text(self, text: str) -> None:
+        self._full = text
+        self.setAccessibleName(text)
+        self._elide()
+
+    def full_text(self) -> str:
+        return self._full
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, self.width())
+        self.setText(shown)
+        self.setToolTip(self._full if shown != self._full else "")
+
+
+class NowPlayingPanel(QWidget):
+    """The panel: cover, title, artist, a time bar, three buttons and Up next.
+
+    It looks at Spotify only while it is on screen: shown, it tells the controller to watch;
+    hidden (or its window hidden or minimised), to stop.
+    """
+
+    def __init__(
+        self,
+        controller: NowPlayingController,
+        parent: QWidget | None = None,
+        covers: CoverLoader | None = None,
+        small_covers: CoverLoader | None = None,
+        open_song: Callable[[str], bool] = open_song_in_spotify,
+    ) -> None:
+        super().__init__(parent)
+        self._controller = controller
+        self._open_song = open_song
+        self.covers = CoverLoader(parent=self, size=LARGE_SIZE) if covers is None else covers
+        self.small_covers = CoverLoader(parent=self) if small_covers is None else small_covers
+        self._status = controller.status
+        self._progress = 0
+        self.setFixedWidth(PANEL_WIDTH)
+        self.setAccessibleName("Now playing")
+
+        self.heading = QLabel("Now playing")
+        heading_font = QFont(self.heading.font())
+        heading_font.setPointSizeF(heading_font.pointSizeF() * 1.25)
+        heading_font.setWeight(QFont.Weight.DemiBold)
+        self.heading.setFont(heading_font)
+
+        self.cover = QLabel()
+        self.cover.setFixedSize(COVER_SIDE, COVER_SIDE)
+        self.cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.cover.setAccessibleName("Cover")
+        self.message = QLabel()
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
+        self.message.setWordWrap(True)
+
+        self.title = ElidedLabel()
+        title_font = QFont(self.title.font())
+        title_font.setPointSizeF(title_font.pointSizeF() * 1.1)
+        title_font.setWeight(QFont.Weight.DemiBold)
+        self.title.setFont(title_font)
+        self.artist = ElidedLabel()
+
+        self.time_bar = QProgressBar()
+        self.time_bar.setTextVisible(False)
+        self.time_bar.setMaximumHeight(6)
+        self.time_bar.setAccessibleName("Time in the song")
+        self.elapsed = QLabel()
+        self.length = QLabel()
+        times = QHBoxLayout()
+        times.setContentsMargins(0, 0, 0, 0)
+        times.addWidget(self.elapsed)
+        times.addStretch()
+        times.addWidget(self.length)
+        self.tick_timer = QTimer(self)
+        self.tick_timer.setInterval(TICK_MS)
+        self.tick_timer.timeout.connect(self._tick)
+
+        style = self.style()
+        self.previous_button = self._button(
+            style.standardIcon(QStyle.StandardPixmap.SP_MediaSkipBackward), PREVIOUS_TIP, 36
+        )
+        self.play_button = self._button(
+            style.standardIcon(QStyle.StandardPixmap.SP_MediaPlay), PLAY_TIP, 44
+        )
+        self.next_button = self._button(
+            style.standardIcon(QStyle.StandardPixmap.SP_MediaSkipForward), NEXT_TIP, 36
+        )
+        self.previous_button.clicked.connect(lambda: controller.press(Command.PREVIOUS))
+        self.play_button.clicked.connect(lambda: controller.press(Command.PLAY_PAUSE))
+        self.next_button.clicked.connect(lambda: controller.press(Command.NEXT))
+        self.controls = QWidget()  # hidden with the song when nothing plays
+        controls = QHBoxLayout(self.controls)
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.addStretch()
+        controls.addWidget(self.previous_button)
+        controls.addWidget(self.play_button)
+        controls.addWidget(self.next_button)
+        controls.addStretch()
+
+        self.up_next = QLabel("Up next")
+        up_next_font = QFont(self.up_next.font())
+        up_next_font.setWeight(QFont.Weight.DemiBold)
+        self.up_next.setFont(up_next_font)
+        self.queue_list = QListWidget()
+        self.queue_list.setIconSize(QSize(QUEUE_COVER, QUEUE_COVER))
+        self.queue_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.queue_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.queue_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.queue_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.queue_list.setFrameShape(QListWidget.Shape.NoFrame)
+        self.queue_list.setStyleSheet("QListWidget { background: transparent; }")
+        self.queue_list.setAccessibleName("Up next")
+
+        # Spotify's design rules: cover art carries the full Spotify logo and links back.
+        self.spotify_logo = QToolButton()
+        self.spotify_logo.setAutoRaise(True)
+        self.spotify_logo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.spotify_logo.setToolTip(LOGO_TIP)
+        self.spotify_logo.setAccessibleName("Open the song in Spotify")
+        self.spotify_logo.clicked.connect(self.open_song)
+        self._draw_logo()
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 16)
+        layout.setSpacing(6)
+        layout.addWidget(self.heading)
+        layout.addWidget(self.cover)
+        layout.addWidget(self.message)
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        names.addWidget(self.title)
+        names.addWidget(self.artist)
+        layout.addLayout(names)
+        layout.addWidget(self.time_bar)
+        layout.addLayout(times)
+        layout.addWidget(self.controls)
+        layout.addWidget(self.up_next)
+        layout.addWidget(self.queue_list, stretch=1)
+        layout.addWidget(self.spotify_logo, alignment=Qt.AlignmentFlag.AlignRight)
+
+        self.covers.cover_ready.connect(lambda _url: self._draw_cover())
+        self.small_covers.cover_ready.connect(lambda _url: self._fill_queue_covers())
+        controller.status_changed.connect(self.show_status)
+        self.show_status(controller.status)
+
+    def _button(self, icon: QIcon, tip: str, side: int) -> QToolButton:
+        button = QToolButton()
+        button.setIcon(icon)
+        button.setIconSize(QSize(side // 2, side // 2))
+        button.setFixedSize(side, side)
+        button.setToolTip(tip)
+        button.setAccessibleName(tip)
+        return button
+
+    # Shown on screen or not ---------------------------------------------------------------------
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._controller.watch(True)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        super().hideEvent(event)
+        # At quit Qt can hide the panel after its timer or the controller's are already gone.
+        if shiboken6.isValid(self.tick_timer):
+            self.tick_timer.stop()
+        with contextlib.suppress(RuntimeError):  # the controller's C++ side went first
+            self._controller.watch(False)
+
+    # What the controller reports ------------------------------------------------------------------
+
+    def show_status(self, status: PanelStatus) -> None:
+        self._status = status
+        song = status.song if status.state is PanelState.PLAYING else None
+        has_song = song is not None
+        for widget in (self.cover, self.title, self.artist, self.time_bar, self.controls):
+            widget.setVisible(has_song)
+        self.elapsed.setVisible(has_song)
+        self.length.setVisible(has_song)
+        self.message.setText(status.message or "")
+        self.message.setVisible(bool(status.message))
+        ready = has_song and not status.busy
+        for button in (self.previous_button, self.play_button, self.next_button):
+            button.setEnabled(ready)
+        playing = has_song and status.is_playing
+        icon = (
+            QStyle.StandardPixmap.SP_MediaPause if playing else QStyle.StandardPixmap.SP_MediaPlay
+        )
+        tip = PAUSE_TIP if playing else PLAY_TIP
+        self.play_button.setIcon(self.style().standardIcon(icon))
+        self.play_button.setToolTip(tip)
+        self.play_button.setAccessibleName(tip)
+        self.spotify_logo.setEnabled(has_song and song is not None and song.uri is not None)
+        if song is not None:
+            self.title.set_full_text(song.title)
+            self.artist.set_full_text(song.artists)
+            self._progress = status.progress_ms or 0
+            self._show_time()
+            self._draw_cover()
+        if playing and self.isVisible():
+            self.tick_timer.start()
+        else:
+            self.tick_timer.stop()
+        self._fill_queue(status.upcoming if has_song else ())
+
+    def open_song(self) -> None:
+        song = self._status.song
+        if song is not None and song.uri is not None:
+            self._open_song(song.uri)
+
+    def _tick(self) -> None:
+        self._progress += TICK_MS
+        self._show_time()
+
+    def _show_time(self) -> None:
+        song = self._status.song
+        length = song.duration_ms if song is not None else None
+        if length:
+            self._progress = min(self._progress, length)
+            self.time_bar.setRange(0, length)
+            self.time_bar.setValue(self._progress)
+        else:
+            self.time_bar.setRange(0, 1)
+            self.time_bar.setValue(0)
+        self.elapsed.setText(minutes(self._progress))
+        self.length.setText(minutes(length) if length else "")
+
+    def _draw_cover(self) -> None:
+        song = self._status.song
+        image = self.covers.cover(song.image_url) if song is not None else None
+        self.cover.setPixmap(rounded(image, COVER_SIDE, self.devicePixelRatioF()))
+
+    def _fill_queue(self, upcoming: tuple[player.NowPlaying, ...]) -> None:
+        self.queue_list.clear()
+        for song in upcoming:
+            item = QListWidgetItem(f"{song.title}\n{song.artists}")
+            item.setData(Qt.ItemDataRole.UserRole, song.image_url)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{song.title}, {song.artists}")
+            self.queue_list.addItem(item)
+        self.up_next.setVisible(bool(upcoming))
+        self._fill_queue_covers()
+
+    def _fill_queue_covers(self) -> None:
+        ratio = self.devicePixelRatioF()
+        for row in range(self.queue_list.count()):
+            item = self.queue_list.item(row)
+            url = item.data(Qt.ItemDataRole.UserRole)
+            image = self.small_covers.cover(url if isinstance(url, str) else None)
+            item.setIcon(QIcon(rounded(image, QUEUE_COVER, ratio)))
+
+    def _draw_logo(self) -> None:
+        """The black logo on a light window, the white one on a dark window, as Spotify asks."""
+        dark = self.palette().color(self.backgroundRole()).lightness() < 128
+        pixmap = logo_pixmap(LOGO_WIDTH, white=dark, device_pixel_ratio=self.devicePixelRatioF())
+        self.spotify_logo.setIcon(pixmap)
+        self.spotify_logo.setIconSize(pixmap.deviceIndependentSize().toSize())
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
+            self._draw_logo()
+
+
+def minutes(ms: int | None) -> str:
+    """3:41 for 221,000 ms; 1:02:05 past an hour (a long podcast episode)."""
+    seconds = max(0, (ms or 0) // 1000)
+    hours, rest = divmod(seconds, 3600)
+    if hours:
+        return f"{hours}:{rest // 60:02d}:{rest % 60:02d}"
+    return f"{rest // 60}:{rest % 60:02d}"
+
+
+def rounded(image: QImage | None, side: int, ratio: float) -> QPixmap:
+    """The cover shrunk to fit side by side pixels with 4-pixel corners, never cropped; a plain
+    grey square while it loads or when there is none."""
+    pixmap = QPixmap(round(side * ratio), round(side * ratio))
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    if image is None or image.isNull():
+        path = QPainterPath()
+        path.addRoundedRect(0, 0, side, side, COVER_RADIUS, COVER_RADIUS)
+        painter.fillPath(path, Qt.GlobalColor.lightGray)
+    else:
+        scaled = image.scaled(
+            round(side * ratio),
+            round(side * ratio),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        width, height = scaled.width() / ratio, scaled.height() / ratio
+        x, y = (side - width) / 2, (side - height) / 2
+        path = QPainterPath()
+        path.addRoundedRect(x, y, width, height, COVER_RADIUS, COVER_RADIUS)
+        painter.setClipPath(path)
+        painter.drawImage(QRectF(x, y, width, height), scaled)
+    painter.end()
+    return pixmap
 
 
 def _replace(status: PanelStatus, **changes: Any) -> PanelStatus:

@@ -60,6 +60,12 @@ Open the playlist in Spotify (the picker's **Open in Spotify** button opens whic
 
 Pick the playlist and press **Undo** to put back the order from before its last shuffle. Undo is greyed out for a playlist FairShuffle has no backup of. If songs were added since the shuffle, or the playlist has local files, a fast Undo asks before removing them and offers keep-order mode instead, and if a shuffle stops partway (a lost connection, the PC going to sleep or the playlist being edited somewhere else), FairShuffle stops, checks the playlist and offers Undo straight away. Nothing is ever lost on the way: a partly shuffled playlist still holds every song.
 
+### Now playing
+
+The picker's right side shows what Spotify is playing: the cover, title, artist and time, with **Previous**, **Play** or **Pause** and **Next** buttons and the songs up next. It follows whatever Spotify plays on any of your devices, True Shuffle included. ![The picker with the now playing panel: Midnight Avenue by Nova Reyes, 1:24 of 3:41, and five songs up next](docs/screenshots/now-playing.png)
+
+The **Now playing** button by "Your playlists" hides or shows the panel, and FairShuffle remembers which. The buttons need Spotify Premium, and the panel asks Spotify what is playing only while it is on screen. Click the Spotify logo under it to open the song in Spotify.
+
 ### True Shuffle (play in a fair order without changing the playlist)
 
 True Shuffle needs Spotify Premium, because Spotify only lets apps control playback for Premium accounts.

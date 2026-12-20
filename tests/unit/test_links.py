@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtCore import QUrl
 
-from fairshuffle.ui.links import open_in_spotify, playlist_links
+from fairshuffle.ui.links import open_in_spotify, open_song_in_spotify, playlist_links, song_links
 
 
 class Opener:
@@ -49,3 +49,45 @@ def test_anything_but_a_spotify_id_is_refused(bad: str) -> None:
     assert opener.opened == []
     with pytest.raises(ValueError):
         playlist_links(bad)
+
+
+@pytest.mark.parametrize(
+    ("uri", "app", "web"),
+    [
+        (
+            "spotify:track:fakesong1",
+            "spotify:track:fakesong1",
+            "https://open.spotify.com/track/fakesong1",
+        ),
+        (
+            "spotify:episode:fakeepisode1",
+            "spotify:episode:fakeepisode1",
+            "https://open.spotify.com/episode/fakeepisode1",
+        ),
+    ],
+)
+def test_a_song_opens_in_the_app_then_the_web(uri: str, app: str, web: str) -> None:
+    opener = Opener(False, True)
+
+    assert open_song_in_spotify(uri, opener)
+    assert opener.opened == [app, web]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "spotify:playlist:fakeplaylist1",
+        "spotify:local:Artist:Album:Title:180",
+        "spotify:track:../x",
+        "spotify:track:" + "x" * 65,
+        "https://open.spotify.com/track/fakesong1",
+    ],
+)
+def test_anything_but_a_song_or_episode_uri_is_refused(bad: str) -> None:
+    opener = Opener()
+
+    assert not open_song_in_spotify(bad, opener)
+    assert opener.opened == []
+    with pytest.raises(ValueError):
+        song_links(bad)
