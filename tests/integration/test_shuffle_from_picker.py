@@ -132,7 +132,7 @@ def test_keep_order_from_the_box_keeps_every_date_added(
     playlist = fake.add_playlist("fakelist", list(SONGS))
     dates = {entry.uri: entry.added_at for entry in playlist.entries}
 
-    picker.keep_date_added.setChecked(True)
+    picker._shuffles.set_keep_date_added(True)  # noqa: SLF001  # the Settings window's box
     picker.shuffle_button.click()
     jobs.release()
 

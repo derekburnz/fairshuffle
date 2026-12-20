@@ -8,14 +8,13 @@ from typing import Any
 import pytest
 from fakes.ui_fakes import FakeAccount, HeldJobs, playlist
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QCheckBox, QWidget
 from pytestqt.qtbot import QtBot
 
 from fairshuffle.shuffle.runner import Mode, Options, Outcome, Result
 from fairshuffle.spotify.models import PlaylistItem
 from fairshuffle.storage import backups
 from fairshuffle.ui.picker import (
-    KEEP_DATE_ADDED,
     NOT_PUT_BACK,
     PlaylistPicker,
     finished_text,
@@ -121,23 +120,17 @@ def back_up(playlist_id: str = "fakeplaylist1") -> None:
     backups.save(playlist_id, "fake-snapshot", [PlaylistItem(0, "spotify:track:a", "track", False)])
 
 
-def test_the_box_and_buttons_are_laid_out_as_p4_4_says(picker: PlaylistPicker) -> None:
-    assert picker.keep_date_added.text() == KEEP_DATE_ADDED
-    assert not picker.keep_date_added.isChecked()  # fast mode by default (D12)
+def test_the_buttons_are_laid_out_as_v1_3_says(
+    picker: PlaylistPicker, shuffles: ShuffleController
+) -> None:
+    assert shuffles.mode is Mode.FAST  # fast mode by default (D12)
     assert picker.undo_button.text() == "&Undo"
     assert picker.shuffle_button.isEnabled()
+    assert picker.shuffle_button.isDefault()  # the window's main button, in the accent colour
+    assert "Settings" in picker.shuffle_button.toolTip()  # where Keep date added lives now
+    assert not picker.findChildren(QCheckBox)  # the box moved to Settings (V1-3)
     assert not picker.undo_button.isEnabled()  # no backup of this playlist yet
     assert picker.cancel_button.isHidden()
-    layout = picker.layout()
-    assert layout is not None
-    box_at = layout.indexOf(picker.keep_date_added)
-    assert box_at == layout.count() - 2  # straight above the row with the Shuffle button
-
-
-def test_ticking_the_box_is_remembered(picker: PlaylistPicker, shuffles: ShuffleController) -> None:
-    picker.keep_date_added.setChecked(True)
-
-    assert shuffles.mode is Mode.KEEP_ORDER
 
 
 def test_shuffle_runs_on_the_selected_playlist_and_shows_progress(
@@ -149,7 +142,6 @@ def test_shuffle_runs_on_the_selected_playlist_and_shows_progress(
     assert not picker.shuffle_button.isEnabled()
     assert not picker.undo_button.isEnabled()
     assert not picker.refresh_button.isEnabled()
-    assert not picker.keep_date_added.isEnabled()
     assert not picker.cancel_button.isHidden()
     assert not picker.progress_bar.isHidden()
     assert picker.progress_bar.maximum() == 0  # busy until the run knows its steps
@@ -182,9 +174,12 @@ def test_typing_a_search_mid_run_keeps_the_progress_line(
 
 
 def test_the_checked_box_shuffles_in_keep_order_mode(
-    picker: PlaylistPicker, jobs: HeldJobs, runs: Runs
+    picker: PlaylistPicker,
+    jobs: HeldJobs,
+    runs: Runs,
+    shuffles: ShuffleController,
 ) -> None:
-    picker.keep_date_added.setChecked(True)
+    shuffles.set_keep_date_added(True)
     picker.shuffle_button.click()
     jobs.release()
 
@@ -226,6 +221,7 @@ def test_fast_mode_asks_before_dropping_local_files(
     answer: int,
     rerun: tuple[str, str, Mode, int] | None,
     status: str | None,
+    shuffles: ShuffleController,
 ) -> None:
     message = "Fast mode would remove 2 local files or songs Spotify no longer has."
     runs.answer(Outcome(Result.NEEDS_CONFIRM, message=message, losses=2))
@@ -249,7 +245,7 @@ def test_fast_mode_asks_before_dropping_local_files(
     else:
         jobs.release()
         assert runs.calls[-1] == rerun
-    assert not picker.keep_date_added.isChecked()  # the answer is for this run only
+    assert shuffles.mode is Mode.FAST  # the answer is for this run only
 
 
 @pytest.mark.parametrize(
@@ -267,6 +263,7 @@ def test_a_fast_undo_asks_before_removing_songs_added_since(
     dialogs: Dialogs,
     answer: int,
     rerun: tuple[str, str, Mode, int] | None,
+    shuffles: ShuffleController,
 ) -> None:
     back_up()
     model = picker.list.model()
@@ -289,7 +286,7 @@ def test_a_fast_undo_asks_before_removing_songs_added_since(
     if rerun is not None:
         jobs.release()
         assert runs.calls[-1] == rerun
-        assert not picker.keep_date_added.isChecked()  # the answer is for this run only
+        assert shuffles.mode is Mode.FAST  # the answer is for this run only
     else:
         assert jobs.jobs == []
         assert picker.status_label.text() == "Cancelled. Nothing was changed."
@@ -299,9 +296,14 @@ def test_a_fast_undo_asks_before_removing_songs_added_since(
     "result", [Result.FAILED, Result.NOT_VERIFIED, Result.CHANGED_ELSEWHERE, Result.CANCELLED]
 )
 def test_a_run_that_may_have_changed_the_playlist_offers_undo(
-    picker: PlaylistPicker, jobs: HeldJobs, runs: Runs, dialogs: Dialogs, result: Result
+    picker: PlaylistPicker,
+    jobs: HeldJobs,
+    runs: Runs,
+    dialogs: Dialogs,
+    result: Result,
+    shuffles: ShuffleController,
 ) -> None:
-    picker.keep_date_added.setChecked(True)
+    shuffles.set_keep_date_added(True)
     runs.answer(Outcome(result, changed=True, message="It may be partly shuffled."))
     dialogs.answers.append(0)
     picker.shuffle_button.click()
@@ -324,7 +326,7 @@ def test_undo_after_a_cut_off_fast_run_is_fast_whatever_the_box_says(
     runs.answer(Outcome(Result.FAILED, changed=True, message="Cut off."))
     dialogs.answers.append(0)
     picker.shuffle_button.click()
-    picker.keep_date_added.setChecked(True)  # disabled mid-run, but even so
+    shuffles.set_keep_date_added(True)  # in Settings mid-run, but even so
     jobs.release()
     jobs.release()
 

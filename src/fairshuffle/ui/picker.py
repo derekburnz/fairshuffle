@@ -28,15 +28,29 @@ from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import (
     QAbstractItemModel,
+    QEvent,
     QModelIndex,
     QPersistentModelIndex,
+    QRectF,
     QSize,
     QSortFilterProxyModel,
 )
-from PySide6.QtGui import QFont, QKeyEvent, QPainter, QStandardItem, QStandardItemModel, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QImage,
+    QKeyEvent,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QStandardItem,
+    QStandardItemModel,
+    Qt,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QCheckBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -48,6 +62,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -56,17 +71,33 @@ from fairshuffle.shuffle.runner import Mode, Result
 from fairshuffle.spotify.models import Playlist
 from fairshuffle.ui.a11y import announce
 from fairshuffle.ui.account import AccountController, AccountState, AccountStatus
+from fairshuffle.ui.covers import CoverLoader
 from fairshuffle.ui.links import Opener, open_in_spotify
 from fairshuffle.ui.playlists import PlaylistController, PlaylistsState, PlaylistsStatus
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController
+from fairshuffle.ui.spotify_logo import logo_pixmap
+from fairshuffle.ui.switch import ToggleSwitch
+from fairshuffle.ui.true_shuffle import ToggleState, ToggleStatus, TrueShuffleController
 
-WINDOW_SIZE = QSize(440, 520)
-ROW_HEIGHT = 40
+WINDOW_SIZE = QSize(440, 600)  # taller since V1-3: two-line rows with covers
+ROW_HEIGHT = 56  # two lines of text beside a 40-pixel cover (V1-3)
+COUNT_SCALE = 0.9  # the item count under the name, a little smaller
+COUNT_OPACITY = 0.65  # and dimmer, as Windows 11 draws secondary text
 UNTITLED = "Untitled playlist"
-KEEP_DATE_ADDED = "&Keep date added (slower)"
-KEEP_DATE_ADDED_TIP = (
-    "Moves the songs one at a time, so each keeps its date added and local files stay. "
-    "About 20 seconds for 60 songs. Unticked, FairShuffle rewrites the list in a few seconds."
+TRUE_SHUFFLE_TIP = (
+    "Play the playlist you have on in Spotify in a fair random order, without changing it. "
+    "Switch off to go back to normal. The same switch as True Shuffle in the tray menu."
+)
+TRUE_SHUFFLE_TEXT = {  # the word beside the switch, then the line under the title
+    ToggleState.OFF: ("Off", "Spotify plays as normal."),
+    ToggleState.STARTING: ("On", "Turning on\u2026"),
+    ToggleState.ON: ("On", "Your playlists play in a fair random order."),
+    ToggleState.STOPPING: ("Off", "Turning off\u2026"),
+}
+ACCENT_TEXT_SWITCH = 140  # an accent at least this light gets black text, a darker one white
+SHUFFLE_TIP = (
+    "Rewrite this playlist in a fair random order. Keep date added, in Settings, makes it "
+    "slower but keeps each song's date added and any local files."
 )
 MIN_STEPS_FOR_ESTIMATE = 3  # steps done before the time left is shown
 MIN_SECONDS_FOR_ESTIMATE = 2.0  # and seconds gone
@@ -89,6 +120,11 @@ MAX_NAME_SHOWN = 60  # a longer playlist name is cut in the status line and dial
 
 COUNT_ROLE = Qt.ItemDataRole.UserRole + 1  # the "148 items" text shown on the right of a row
 ID_ROLE = Qt.ItemDataRole.UserRole + 2  # the playlist's Spotify ID
+COVER_ROLE = Qt.ItemDataRole.UserRole + 3  # the temporary link to the playlist's cover, or None
+COVER_SIZE = 40  # pixels: the cover drawn at the start of each row (V1-2, V1-3)
+COVER_RADIUS = 4  # Spotify's design rules: round cover corners 4 pixels on small screens
+LOGO_WIDTH = 70  # the smallest the Spotify logo may be drawn (spotify_logo.MIN_WIDTH)
+LOGO_TIP = "Covers and playlists from Spotify. Click to open the selected playlist in Spotify."
 
 
 def count_text(count: int | None) -> str:
@@ -183,10 +219,19 @@ def choose(parent: QWidget, title: str, text: str, buttons: Sequence[str], defau
 
 
 class PlaylistRowDelegate(QStyledItemDelegate):
-    """Draws a row as the name on the left, cut with an ellipsis if needed, and the count on the
-    right, at a fixed height so long lists scroll smoothly."""
+    """Draws a row as the playlist's cover, then its name, cut with an ellipsis if needed, with
+    the item count under it in smaller, dimmer type (V1-3), at a fixed height so long lists
+    scroll smoothly.
+
+    A cover is asked for only when its row is drawn, so only the rows on screen download theirs.
+    Until it arrives, or when the playlist has none, a plain rounded square holds its place.
+    """
 
     MARGIN = 12
+
+    def __init__(self, covers: CoverLoader | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._covers = covers
 
     def sizeHint(
         self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
@@ -207,19 +252,119 @@ class PlaylistRowDelegate(QStyledItemDelegate):
             style.drawControl(QStyle.ControlElement.CE_ItemViewItem, option, painter, option.widget)
         count = str(index.data(COUNT_ROLE) or "")
         rect = option.rect.adjusted(self.MARGIN, 0, -self.MARGIN, 0)
-        metrics = option.fontMetrics
-        count_width = metrics.horizontalAdvance(count) + (self.MARGIN if count else 0)
+        if self._covers is not None:
+            url = index.data(COVER_ROLE)
+            cover = self._covers.cover(url if isinstance(url, str) else None)
+            top = rect.top() + (rect.height() - COVER_SIZE) // 2
+            self._draw_cover(painter, option, rect.left(), top, cover)
+            rect.setLeft(rect.left() + COVER_SIZE + self.MARGIN)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         roles = option.palette.ColorRole
-        role = roles.HighlightedText if selected else roles.Text
+        colour = option.palette.color(roles.HighlightedText if selected else roles.Text)
+        name_font = QFont(option.font)
+        name_font.setWeight(QFont.Weight.DemiBold)
+        count_font = QFont(option.font)
+        count_font.setPointSizeF(option.font.pointSizeF() * COUNT_SCALE)
+        middle = rect.top() + rect.height() // 2
+        left = Qt.AlignmentFlag.AlignLeft
         painter.save()
-        painter.setPen(option.palette.color(role))
-        name_rect = rect.adjusted(0, 0, -count_width, 0)
-        elided = metrics.elidedText(name, Qt.TextElideMode.ElideRight, name_rect.width())
-        align = Qt.AlignmentFlag.AlignVCenter
-        painter.drawText(name_rect, align | Qt.AlignmentFlag.AlignLeft, elided)
-        painter.drawText(rect, align | Qt.AlignmentFlag.AlignRight, count)
+        # The name sits just above the middle of the row and the count, dimmer, just below it.
+        painter.setPen(colour)
+        painter.setFont(name_font)
+        name_rect = rect.adjusted(0, 0, 0, -(rect.bottom() - middle) - 1)
+        elided = QFontMetrics(name_font).elidedText(
+            name, Qt.TextElideMode.ElideRight, name_rect.width()
+        )
+        painter.drawText(name_rect, left | Qt.AlignmentFlag.AlignBottom, elided)
+        if count:
+            dim = QColor(colour)
+            dim.setAlphaF(COUNT_OPACITY)
+            painter.setPen(dim)
+            painter.setFont(count_font)
+            count_rect = rect.adjusted(0, middle - rect.top() + 2, 0, 0)
+            painter.drawText(count_rect, left | Qt.AlignmentFlag.AlignTop, count)
         painter.restore()
+
+    @staticmethod
+    def _draw_cover(
+        painter: QPainter, option: QStyleOptionViewItem, left: int, top: int, cover: QImage | None
+    ) -> None:
+        """The cover whole (shrunk, never cropped) with rounded corners, or a placeholder."""
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if cover is None:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(option.palette.color(option.palette.ColorRole.Mid))
+            painter.setOpacity(0.35)
+            painter.drawRoundedRect(left, top, COVER_SIZE, COVER_SIZE, COVER_RADIUS, COVER_RADIUS)
+        else:
+            # A cover that isn't square is fitted inside the square, centred, so none is lost.
+            size = cover.size().scaled(COVER_SIZE, COVER_SIZE, Qt.AspectRatioMode.KeepAspectRatio)
+            x = left + (COVER_SIZE - size.width()) / 2
+            y = top + (COVER_SIZE - size.height()) / 2
+            path = QPainterPath()
+            path.addRoundedRect(x, y, size.width(), size.height(), COVER_RADIUS, COVER_RADIUS)
+            painter.setClipPath(path)
+            painter.drawImage(QRectF(x, y, size.width(), size.height()), cover)
+        painter.restore()
+
+
+class TrueShuffleCard(QFrame):
+    """The True Shuffle switch at the top of the picker (V1-3): the same switch as the tray
+    menu's tick box, so either one turns it on or off and both always agree.
+
+    It says its state three ways, so it reads at a glance: the switch filled with the accent
+    colour or empty, the word On or Off beside it, and a line saying what is happening.
+    """
+
+    def __init__(self, controller: TrueShuffleController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._controller = controller
+        self.setObjectName("trueShuffleCard")
+        self.setStyleSheet(
+            "#trueShuffleCard { background: palette(alternate-base); border-radius: 6px; }"
+        )
+        self.title = QLabel("True Shuffle")
+        title_font = QFont(self.title.font())
+        title_font.setWeight(QFont.Weight.DemiBold)
+        self.title.setFont(title_font)
+        self.detail = QLabel()
+        self.detail.setTextFormat(Qt.TextFormat.PlainText)
+        self.detail.setWordWrap(True)
+        self.state_word = QLabel()
+        self.state_word.setFont(title_font)
+        self.switch = ToggleSwitch("True Shuffle")
+        self.switch.setToolTip(TRUE_SHUFFLE_TIP)
+        self.switch.clicked.connect(controller.toggle)
+        self.title.setBuddy(self.switch)
+
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        text.addWidget(self.title)
+        text.addWidget(self.detail)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 8, 12, 8)
+        row.addLayout(text, stretch=1)
+        row.addWidget(self.state_word)
+        row.addWidget(self.switch)
+        controller.status_changed.connect(self.show_status)
+        self.show_status(controller.status)
+
+    def show_status(self, status: ToggleStatus) -> None:
+        state = status.state
+        on = state in (ToggleState.STARTING, ToggleState.ON)
+        self.switch.setChecked(on)
+        self.switch.setEnabled(state in (ToggleState.OFF, ToggleState.ON))
+        word, detail = TRUE_SHUFFLE_TEXT[state]
+        if status.warning and status.message:  # why it couldn't start or stop, until next time
+            detail = status.message
+        self.state_word.setText(word)
+        self.detail.setText(detail)
+        self.switch.setAccessibleDescription(detail)
+        # On is drawn in the accent colour, like the switch; Off in the plain text colour.
+        role = QPalette.ColorRole.Accent if state is ToggleState.ON else QPalette.ColorRole.Text
+        self.state_word.setStyleSheet(f"color: {self.palette().color(role).name()};")
 
 
 class PlaylistPicker(QWidget):
@@ -232,9 +377,12 @@ class PlaylistPicker(QWidget):
         shuffles: ShuffleController,
         parent: QWidget | None = None,
         opener: Opener | None = None,
+        covers: CoverLoader | None = None,
+        true_shuffle: TrueShuffleController | None = None,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self._account = account
+        self.covers = CoverLoader(parent=self) if covers is None else covers
         self._open: Callable[[str], bool] = (
             open_in_spotify if opener is None else lambda pid: open_in_spotify(pid, opener)
         )
@@ -247,12 +395,11 @@ class PlaylistPicker(QWidget):
         # can never cut a button's label short (#48).
         self.setMinimumHeight(360)
 
-        # Labels would show text that looks like HTML as HTML; these only ever show plain text.
-        self.account_label = QLabel()
-        self.account_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.heading = QLabel("Pick a playlist to shuffle")
+        # Who is signed in shows in the tray menu; the window keeps to the playlists (V1-3).
+        self.true_shuffle = TrueShuffleCard(true_shuffle) if true_shuffle is not None else None
+        self.heading = QLabel("Your playlists")
         heading_font = QFont(self.heading.font())
-        heading_font.setPointSizeF(heading_font.pointSizeF() * 1.5)
+        heading_font.setPointSizeF(heading_font.pointSizeF() * 1.25)
         heading_font.setWeight(QFont.Weight.DemiBold)
         self.heading.setFont(heading_font)
 
@@ -271,7 +418,8 @@ class PlaylistPicker(QWidget):
 
         self.list = QListView()
         self.list.setModel(self.filtered)
-        self.list.setItemDelegate(PlaylistRowDelegate(self.list))
+        self.list.setItemDelegate(PlaylistRowDelegate(self.covers, self.list))
+        self.covers.cover_ready.connect(lambda _url: self.list.viewport().update())
         self.list.setUniformItemSizes(True)
         self.list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -299,13 +447,6 @@ class PlaylistPicker(QWidget):
         self.progress_bar.setAccessibleName("Shuffle progress")
         self.progress_bar.setVisible(False)
 
-        self.keep_date_added = QCheckBox(KEEP_DATE_ADDED)
-        self.keep_date_added.setToolTip(KEEP_DATE_ADDED_TIP)
-        self.keep_date_added.setAccessibleDescription(KEEP_DATE_ADDED_TIP)
-        self.keep_date_added.setChecked(shuffles.keep_date_added)
-        self.keep_date_added.toggled.connect(shuffles.set_keep_date_added)
-        shuffles.keep_date_added_changed.connect(self.keep_date_added.setChecked)
-
         self.refresh_button = QPushButton("&Refresh")
         self.refresh_button.clicked.connect(playlists.refresh)
         self.undo_button = QPushButton("&Undo")
@@ -316,6 +457,11 @@ class PlaylistPicker(QWidget):
         self.cancel_button.clicked.connect(shuffles.cancel)
         self.cancel_button.setVisible(False)
         self.shuffle_button = QPushButton("&Shuffle")
+        self.shuffle_button.setToolTip(SHUFFLE_TIP)
+        # The window's main button, filled with the Windows accent colour (V1-3). Qt's
+        # windows11 style only outlines a default button in dark mode, so the fill is set here.
+        self.shuffle_button.setDefault(True)
+        self._style_shuffle_button()
         self.shuffle_button.clicked.connect(self.shuffle)
         # After a finished shuffle or Undo: open the playlist in Spotify to play it (#174).
         self.open_button = QPushButton("&Open in Spotify")
@@ -323,6 +469,17 @@ class PlaylistPicker(QWidget):
         self.open_button.clicked.connect(self.open_in_spotify)
         self.open_button.setVisible(False)
         self._open_target: Playlist | None = None
+
+        # Spotify's design rules: its cover art carries the full Spotify logo and links back to
+        # Spotify. The logo opens the selected playlist there (V1-2).
+        self.spotify_logo = QToolButton()
+        self.spotify_logo.setAutoRaise(True)
+        self.spotify_logo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.spotify_logo.setToolTip(LOGO_TIP)
+        self.spotify_logo.setAccessibleName("Open in Spotify")
+        self.spotify_logo.setAccessibleDescription(LOGO_TIP)
+        self.spotify_logo.clicked.connect(self.open_selected_in_spotify)
+        self._draw_logo()
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
@@ -334,13 +491,16 @@ class PlaylistPicker(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 16)
         layout.setSpacing(10)
-        layout.addWidget(self.account_label)
+        if self.true_shuffle is not None:
+            layout.addWidget(self.true_shuffle)
         layout.addWidget(self.heading)
         layout.addWidget(self.search)
         layout.addWidget(self.body, stretch=1)
-        layout.addWidget(self.status_label)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.status_label, stretch=1)
+        status_row.addWidget(self.spotify_logo, alignment=Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(status_row)
         layout.addWidget(self.progress_bar)
-        layout.addWidget(self.keep_date_added)
         layout.addLayout(buttons)
 
         account.status_changed.connect(self.show_account_status)
@@ -359,12 +519,8 @@ class PlaylistPicker(QWidget):
         self._playlists.load_if_needed()
 
     def show_account_status(self, status: AccountStatus) -> None:
-        if status.state is AccountState.SIGNED_IN and status.name:
-            self.account_label.setText(f"Signed in as {status.name}")
-        elif status.state is AccountState.SIGNED_IN:
-            self.account_label.setText("Signed in to Spotify")
-        else:
-            self.account_label.setText("Not signed in to Spotify")
+        if self.true_shuffle is not None:  # True Shuffle needs a sign-in, as in the tray menu
+            self.true_shuffle.setVisible(status.state is AccountState.SIGNED_IN)
         self._update_buttons()
 
     def selected_playlist(self) -> Playlist | None:
@@ -461,6 +617,41 @@ class PlaylistPicker(QWidget):
             # and its adds, the playlist is short, and only a fast Undo can fill it back in.
             self._shuffles.undo(finished.playlist, finished.mode)
 
+    def open_selected_in_spotify(self) -> None:
+        """The Spotify logo's link back: the selected playlist in the Spotify app (or the web)."""
+        playlist_id = self.selected_playlist_id()
+        if playlist_id is not None:
+            self._open(playlist_id)
+
+    def _draw_logo(self) -> None:
+        """The black logo on a light window, the white one on a dark window, as Spotify asks."""
+        dark = self.palette().color(self.backgroundRole()).lightness() < 128
+        pixmap = logo_pixmap(LOGO_WIDTH, white=dark, device_pixel_ratio=self.devicePixelRatioF())
+        self.spotify_logo.setIcon(pixmap)
+        self.spotify_logo.setIconSize(pixmap.deviceIndependentSize().toSize())
+
+    def _style_shuffle_button(self) -> None:
+        """Fill Shuffle with the accent colour, with text that reads on it; plain when greyed."""
+        palette = self.palette()
+        fill = palette.color(QPalette.ColorRole.Accent)
+        text = "#000000" if fill.lightness() >= ACCENT_TEXT_SWITCH else "#ffffff"
+        ring = palette.color(QPalette.ColorRole.Text).name()
+        self.shuffle_button.setStyleSheet(
+            f"QPushButton:enabled {{ background-color: {fill.name()}; color: {text};"
+            f" border: 1px solid {fill.darker(115).name()}; border-radius: 4px;"
+            " padding: 5px 16px; }"
+            f"QPushButton:enabled:hover {{ background-color: {fill.lighter(108).name()}; }}"
+            f"QPushButton:enabled:pressed {{ background-color: {fill.darker(110).name()}; }}"
+            f"QPushButton:enabled:focus {{ border: 2px solid {ring}; }}"
+        )
+
+    def changeEvent(self, event: QEvent) -> None:
+        """Redraw the logo and Shuffle's fill when Windows switches between light and dark."""
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
+            self._draw_logo()
+            self._style_shuffle_button()
+
     def open_in_spotify(self) -> None:
         if self._open_target is not None and not self._open(self._open_target.id):
             self._say("Couldn't open Spotify. Open the playlist there yourself.")
@@ -482,7 +673,6 @@ class PlaylistPicker(QWidget):
         self.open_button.setVisible(
             not running and target is not None and playlist is not None and playlist.id == target.id
         )
-        self.keep_date_added.setEnabled(not running)
         loading = self._playlists.status.state is PlaylistsState.LOADING
         self.refresh_button.setEnabled(not loading and not running)
 
@@ -535,6 +725,7 @@ class PlaylistPicker(QWidget):
 
     def _fill(self, playlists: tuple[Playlist, ...]) -> None:
         selected = self.selected_playlist_id()
+        self.covers.retry_failed()  # a new list is a fresh chance for covers that didn't load
         self.model.clear()
         rows: list[QStandardItem] = []
         for playlist in playlists:
@@ -543,6 +734,7 @@ class PlaylistPicker(QWidget):
             row = QStandardItem(name)
             row.setData(count, COUNT_ROLE)
             row.setData(playlist.id, ID_ROLE)
+            row.setData(playlist.image_url, COVER_ROLE)
             # Qt shows a tooltip that looks like HTML as HTML, and a collaborator can name a
             # playlist "<img src=...>", so the tooltip is always our own HTML with the name escaped.
             tooltip = f"{name}\n{count}" if count else name

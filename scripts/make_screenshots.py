@@ -2,8 +2,9 @@
 
     uv run --group docs python scripts/make_screenshots.py
 
-Nothing here signs in or calls Spotify: a stand-in account says "Signed in as Alex Example" and
-the playlists are invented, so no personal data can reach the pictures. Only FairShuffle's own
+Nothing here signs in or calls Spotify: a stand-in account says "Signed in as Alex Example",
+the playlists are invented and their covers are plain colour gradients drawn here, so no personal
+data or real cover art can reach the pictures. Only FairShuffle's own
 widgets are drawn (never the desktop), into docs/screenshots/. On Windows the windows use Qt's
 windows11 style, as the app does; elsewhere Qt's portable Fusion style.
 
@@ -24,7 +25,7 @@ if sys.platform != "win32":
 
 from PIL import Image
 from PySide6.QtCore import QObject, QPoint, Signal
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,12 +37,14 @@ from fairshuffle.spotify.models import Playlist  # noqa: E402
 from fairshuffle.storage.startup import StartWithWindows  # noqa: E402
 from fairshuffle.ui import playlists as playlists_module  # noqa: E402
 from fairshuffle.ui.account import AccountState, AccountStatus  # noqa: E402
+from fairshuffle.ui.covers import CoverLoader  # noqa: E402
 from fairshuffle.ui.picker import PlaylistPicker  # noqa: E402
 from fairshuffle.ui.playlists import PlaylistController  # noqa: E402
 from fairshuffle.ui.settings_window import SettingsWindow  # noqa: E402
 from fairshuffle.ui.setup_window import SetupWindow  # noqa: E402
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController  # noqa: E402
 from fairshuffle.ui.tray import TrayIcon  # noqa: E402
+from fairshuffle.ui.true_shuffle import TrueShuffleController  # noqa: E402
 
 OUT = ROOT / "docs" / "screenshots"
 BACKGROUND = QColor("#e8ecf1")  # a soft grey behind each window, like the earlier screenshots
@@ -53,6 +56,14 @@ PLAYLISTS = (
     ("Morning Run", 64),
     ("Late Night Jazz", 212),
     ("Sunday Chores", 37),
+)
+# Made-up covers: two colours each, drawn as a gradient. Never real cover art.
+COVER_COLOURS = (
+    ("#e4572e", "#7b2cbf"),
+    ("#3a86ff", "#ffbe0b"),
+    ("#2a9d8f", "#264653"),
+    ("#c77dff", "#3c096c"),
+    ("#f4a261", "#2a9d8f"),
 )
 
 
@@ -109,9 +120,23 @@ def made_up_playlists() -> tuple[Playlist, ...]:
             collaborative=False,
             snapshot_id="example-snapshot",
             item_count=count,
+            image_url=f"https://i.scdn.co/image/madeup{number}",  # never fetched: see made_up_cover
         )
         for number, (name, count) in enumerate(PLAYLISTS, start=1)
     )
+
+
+def made_up_cover(url: str) -> QImage:
+    """A gradient in two of COVER_COLOURS, chosen by the playlist's number in its link."""
+    start, end = COVER_COLOURS[(int(url.removeprefix("https://i.scdn.co/image/madeup")) - 1) % 5]
+    image = QImage(120, 120, QImage.Format.Format_RGB32)
+    painter = QPainter(image)
+    gradient = QLinearGradient(0, 0, 120, 120)
+    gradient.setColorAt(0, QColor(start))
+    gradient.setColorAt(1, QColor(end))
+    painter.fillRect(image.rect(), gradient)
+    painter.end()
+    return image
 
 
 def framed(image: QImage) -> QImage:
@@ -172,7 +197,15 @@ def main() -> int:
     account = StandInAccount()
     lists = PlaylistController(account, runner=run_now)  # type: ignore[arg-type]
     shuffles = NoBackups(account, runner=run_now)  # type: ignore[arg-type]
-    picker = PlaylistPicker(account, lists, shuffles)  # type: ignore[arg-type]
+    covers = CoverLoader(runner=run_now, fetch=made_up_cover)
+    true_shuffle = TrueShuffleController(account, runner=run_now)  # type: ignore[arg-type]
+    picker = PlaylistPicker(
+        account,  # type: ignore[arg-type]
+        lists,
+        shuffles,
+        covers=covers,
+        true_shuffle=true_shuffle,
+    )
     picker.open_in_spotify = lambda: None  # type: ignore[method-assign]
     lists.refresh()
     picker.show()

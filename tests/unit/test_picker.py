@@ -101,11 +101,10 @@ def test_the_summary_line_reads_naturally(count: int, text: str) -> None:
     assert list_summary(count) == text
 
 
-def test_the_window_matches_the_d11_mockup(picker: PlaylistPicker) -> None:
+def test_the_window_matches_the_v1_3_layout(picker: PlaylistPicker) -> None:
     assert picker.windowTitle() == "FairShuffle"
-    assert (picker.width(), picker.height()) == (440, 520)
-    assert picker.account_label.text() == "Signed in as Fake User"
-    assert picker.heading.text() == "Pick a playlist to shuffle"
+    assert (picker.width(), picker.height()) == (440, 600)
+    assert picker.heading.text() == "Your playlists"
     assert picker.search.placeholderText() == "Search playlists"
     assert picker.refresh_button.text() == "&Refresh"
     assert picker.shuffle_button.text() == "&Shuffle"
@@ -181,9 +180,8 @@ def test_a_name_that_looks_like_html_is_escaped_in_the_tooltip(
 def test_the_labels_never_read_text_as_html(picker: PlaylistPicker, account: FakeAccount) -> None:
     account.sign_in(name="<b>Fake</b>")
 
-    assert picker.account_label.textFormat() is Qt.TextFormat.PlainText
     assert picker.status_label.textFormat() is Qt.TextFormat.PlainText
-    assert picker.account_label.text() == "Signed in as <b>Fake</b>"
+    assert picker.placeholder.textFormat() is Qt.TextFormat.PlainText
 
 
 def test_search_filters_without_caring_about_case(
@@ -326,16 +324,7 @@ def test_signing_out_empties_the_window(
     account.sign_out()
 
     assert shown_names(picker) == []
-    assert picker.account_label.text() == "Not signed in to Spotify"
     assert picker.status_label.text() == SIGNED_OUT
-
-
-def test_without_a_name_the_header_still_says_signed_in(
-    picker: PlaylistPicker, account: FakeAccount
-) -> None:
-    account.sign_in(name=None)
-
-    assert picker.account_label.text() == "Signed in to Spotify"
 
 
 def test_a_long_list_uses_fixed_row_heights(picker: PlaylistPicker) -> None:

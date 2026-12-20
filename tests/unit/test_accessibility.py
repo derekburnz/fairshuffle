@@ -114,7 +114,6 @@ def test_tab_goes_through_the_picker_in_reading_order(picker: PlaylistPicker) ->
     order = [
         picker.search,
         picker.list,
-        picker.keep_date_added,
         picker.refresh_button,
         picker.open_button,
         picker.undo_button,
@@ -140,8 +139,9 @@ def test_each_playlist_row_reads_its_name_and_count(
     assert row.data(Qt.ItemDataRole.AccessibleTextRole) == "Road Trip, 60 items"
 
 
-def test_the_keep_order_box_explains_itself_to_narrator(picker: PlaylistPicker) -> None:
-    assert picker.keep_date_added.accessibleDescription() == picker.keep_date_added.toolTip()
+def test_the_spotify_logo_says_what_it_does(picker: PlaylistPicker) -> None:
+    assert picker.spotify_logo.accessibleName() == "Open in Spotify"
+    assert picker.spotify_logo.accessibleDescription() == picker.spotify_logo.toolTip()
 
 
 def test_a_finished_shuffle_is_announced(
