@@ -181,7 +181,7 @@ def test_the_queue_skips_ads_and_odd_entries(
     queue = player.queue(client)
 
     assert queue.current is None
-    assert [entry.uri for entry in queue.upcoming] == ["spotify:track:fakesong1", None]
+    assert [entry.uri for entry in queue.upcoming] == ["spotify:track:fakesong1"]
 
 
 def test_queue_song_names_stay_out_of_its_repr(fake: FakePlayer, client: SpotifyClient) -> None:

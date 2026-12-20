@@ -135,6 +135,7 @@ class Queue:
 
 
 MAX_QUEUE_SHOWN = 20
+_QUEUE_TYPES = frozenset({"track", "episode"})
 
 
 def queue(client: SpotifyClient) -> Queue:
@@ -145,6 +146,8 @@ def queue(client: SpotifyClient) -> Queue:
     for entry in entries if isinstance(entries, list) else []:
         if len(upcoming) == MAX_QUEUE_SHOWN:
             break
+        if not isinstance(entry, dict) or entry.get("type") not in _QUEUE_TYPES:
+            continue  # an ad or something unknown: nothing to show
         if (song := _now_playing(entry)) is not None:
             upcoming.append(song)
     return Queue(
