@@ -39,6 +39,7 @@ from fairshuffle.spotify.errors import (
     RequestRejected,
     SpotifyError,
 )
+from fairshuffle.spotify.images import best_image
 from fairshuffle.spotify.profile import clean_text
 
 MAX_TEXT_LENGTH = 200  # titles and names from Spotify are cut past this before they are shown
@@ -295,39 +296,6 @@ def _now_playing(item: Any) -> NowPlaying | None:
         image_url=best_image(images),
         duration_ms=duration if _is_count(duration) else None,
     )
-
-
-def best_image(images: Any, size: int = 300) -> str | None:
-    """The https URL of the smallest image at least size pixels wide, else the largest one.
-
-    Spotify lists images widest first and can leave width and height out (null), as it does for
-    a playlist cover the user uploaded. Only https links on Spotify's image hosts are kept, so a
-    reply can't point the app at another server.
-    """
-    if not isinstance(images, list):
-        return None
-    usable: list[tuple[int, str]] = []
-    for image in images:
-        if not isinstance(image, dict):
-            continue
-        url = image.get("url")
-        width = image.get("width")
-        if isinstance(url, str) and _is_image_url(url):
-            usable.append((width if _is_count(width) else 0, url))
-    if not usable:
-        return None
-    big_enough = [entry for entry in usable if entry[0] >= size]
-    if big_enough:
-        return min(big_enough)[1]
-    return max(usable)[1]
-
-
-# The path is printable ASCII with no backslash, since the UI hands the link to Qt to fetch.
-_IMAGE_HOST = re.compile(r"https://([a-z0-9-]+\.)*(scdn\.co|spotifycdn\.com)/[!-\[\]-~]*")
-
-
-def _is_image_url(url: str) -> bool:
-    return len(url) <= 2_000 and _IMAGE_HOST.fullmatch(url) is not None
 
 
 def _is_context_uri(value: Any) -> TypeGuard[str]:

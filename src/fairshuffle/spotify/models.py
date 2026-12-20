@@ -21,6 +21,10 @@ class Playlist:
     collaborative: bool
     snapshot_id: str
     item_count: int | None
+    # A temporary link (it expires within a day) to the cover picture the picker shows (V1-2), or
+    # None when the playlist has no picture. It can change on every list, so it is left out of
+    # equality: the same playlist with a fresh link is still the same playlist.
+    image_url: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)

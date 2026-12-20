@@ -19,12 +19,16 @@ from typing import Any
 
 from fairshuffle.spotify.client import SpotifyClient
 from fairshuffle.spotify.errors import SpotifyUnavailable
+from fairshuffle.spotify.images import best_image
 from fairshuffle.spotify.models import Playlist, PlaylistItem
 from fairshuffle.spotify.profile import clean_text
 
 PAGE_SIZE = 50  # the most Spotify allows per page
 MAX_PAGES = 2_000  # Spotify's largest offset (100,000) in pages of 50: a loop guard, never reached
 MAX_NAME_LENGTH = 500  # Spotify caps names far below this; a longer one is cut, not kept whole
+# The picker draws covers 40 pixels wide, 80 on a 200% display, so the smallest picture at least
+# that wide is enough (Spotify's mosaic covers come at 640, 300 and 60).
+COVER_SIZE = 80
 MAX_URI_LENGTH = 1_000  # local file URIs carry artist, album and title, so they can be long
 
 _ID = re.compile(r"[0-9A-Za-z]{1,64}")  # Spotify IDs are base62; anything else never reaches a path
@@ -124,6 +128,7 @@ def _playlist(entry: Any) -> Playlist | None:
         collaborative=entry.get("collaborative") is True,
         snapshot_id=snapshot_id,
         item_count=_item_count(entry.get("items")),
+        image_url=best_image(entry.get("images"), COVER_SIZE),
     )
 
 
