@@ -81,7 +81,9 @@ The order is sent to Spotify as a list of songs to play, so nothing is added to 
 
 ### Settings
 
-Pick **Settings** in the tray menu. **Start FairShuffle when I sign in to Windows** puts FairShuffle in the tray each time you sign in (off by default; only the built FairShuffle.exe can do this, and Windows' own Settings > Apps > Startup page shows the same switch). **Keep date added when shuffling** picks the slower keep-order mode for **Shuffle**. **Check for updates once a day** (on by default) lets FairShuffle tell you when a new version is out. Changes apply as soon as you tick a box.
+When you start FairShuffle yourself, from the Start menu, a desktop icon or the installer's last page, it opens the playlist picker as soon as your sign-in is ready; starting it again while it runs brings the picker back. Closing the picker leaves FairShuffle in the tray.
+
+Pick **Settings** in the tray menu. **Start FairShuffle when I sign in to Windows** puts FairShuffle quietly in the tray each time you sign in, without opening the picker (off by default; only the built FairShuffle.exe can do this, and Windows' own Settings > Apps > Startup page shows the same switch). **Keep date added when shuffling** picks the slower keep-order mode for **Shuffle**. **Check for updates once a day** (on by default) lets FairShuffle tell you when a new version is out. Changes apply as soon as you tick a box.
 
 ### Updates
 

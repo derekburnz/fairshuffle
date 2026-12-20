@@ -10,6 +10,7 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ### Changed
 
+- Starting FairShuffle yourself (Start menu, desktop icon, the installer's last page, or opening it again while it runs) opens the playlist picker once you are signed in, instead of only adding the tray icon. When Windows starts it at sign-in it still stays quietly in the tray: the start with Windows entry now passes `--background`, and an entry saved by 1.1 or older gains it the next time FairShuffle starts (V1-9).
 - **Open in Spotify** in the picker works for any selected playlist, not only one just shuffled (V1-8).
 
 ## [1.1.0] - 2026-12-20

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from fairshuffle.shuffle.runner import Mode, Outcome, Result
 from fairshuffle.storage.startup import StartWithWindows
+from fairshuffle.ui.account import AccountState, AccountStatus
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import Action, Finished, ShuffleController
 from fairshuffle.ui.tray import NOT_FINISHED, PLAY_TIP, UNDONE, TrayIcon
@@ -230,3 +231,69 @@ def test_a_tray_without_shuffling_has_no_settings(account: FakeAccount) -> None:
 
     assert icon.settings_action not in icon.menu.actions()
     icon.hide()
+
+
+# Opening the picker when the user starts FairShuffle (V1-9) ---------------------------------
+
+
+def test_a_start_by_the_user_opens_the_picker_once_signed_in(
+    tray: TrayIcon, account: FakeAccount
+) -> None:
+    tray.open_picker_when_signed_in()
+    assert tray.picker is None  # the saved sign-in is still resuming
+
+    account.sign_in()
+    assert tray.picker is not None and tray.picker.isVisible()
+
+    tray.picker.hide()
+    account.sign_in()  # a later sign-in (after Sign out, say) leaves the window alone
+    assert not tray.picker.isVisible()
+
+
+def test_a_start_by_the_user_while_signed_in_opens_the_picker_at_once(
+    tray: TrayIcon, account: FakeAccount
+) -> None:
+    account.sign_in()
+
+    tray.open_picker_when_signed_in()
+
+    assert tray.picker is not None and tray.picker.isVisible()
+
+
+def test_a_quiet_start_never_opens_the_picker(tray: TrayIcon, account: FakeAccount) -> None:
+    account.sign_in()  # open_picker_when_signed_in was not called
+
+    assert tray.picker is None
+
+
+def test_starting_it_again_while_signed_in_brings_the_picker_forward(
+    tray: TrayIcon, account: FakeAccount, toasts: list[tuple[str, str]]
+) -> None:
+    account.sign_in()
+
+    tray.show_on_launch()
+
+    assert tray.picker is not None and tray.picker.isVisible()
+    assert toasts == []
+
+
+def test_starting_it_again_before_setup_opens_the_setup_window(
+    tray: TrayIcon, account: FakeAccount, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[bool] = []
+    monkeypatch.setattr(tray, "show_setup", lambda: opened.append(True))
+    account.status = AccountStatus(AccountState.SETUP_NEEDED)
+
+    tray.show_on_launch()
+
+    assert opened == [True]
+    assert tray.picker is None
+
+
+def test_starting_it_again_while_signed_out_points_at_the_icon(
+    tray: TrayIcon, toasts: list[tuple[str, str]]
+) -> None:
+    tray.show_on_launch()
+
+    assert tray.picker is None
+    assert [title for title, _ in toasts] == ["FairShuffle is already running"]
