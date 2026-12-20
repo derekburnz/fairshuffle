@@ -6,11 +6,14 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ### Added
 
+- Each playlist in the picker shows its Spotify cover picture, so you can find it at a glance. Covers download only for the rows on screen, and the Spotify logo beside the list opens the selected playlist in Spotify (V1-2).
+- A True Shuffle switch at the top of the picker. It is the same switch as the tray menu's True Shuffle and says On or Off beside it (V1-3).
 - **Check for updates** in the tray menu asks GitHub for the newest FairShuffle. **Update now** downloads the installer, checks its size and SHA-256 checksum, closes FairShuffle, installs the update and opens the new version. FairShuffle also checks quietly once a day and shows a notification when an update is out; **Check for updates once a day** in Settings turns that off (V1-4).
 
 ### Changed
 
 - Tray menu items and the Settings window's "Change Spotify app" button no longer end in three dots (V1-1).
+- A cleaner picker: two-line rows with the item count under the name, "Your playlists" as the heading and Shuffle as the accent-coloured main button. "Signed in as" now shows only in the tray menu and Keep date added only in Settings (V1-3).
 - True Shuffle lets the song playing when you tick it play out, then the fair order takes over at the end of the song. Before, the song jumped back to the start for a moment and then forward again, because Spotify starts a song list at 0 s (V1-5).
 - While True Shuffle is on, any of your playlists you start in Spotify gets a fair order of its own; before, it only worked on the playlist playing when you ticked it, and the tick cleared itself when you moved on. Albums, podcasts and other people's playlists leave it on and waiting (V1-6).
 

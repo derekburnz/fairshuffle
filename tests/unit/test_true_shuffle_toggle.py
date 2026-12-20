@@ -23,6 +23,8 @@ from fairshuffle.spotify.errors import (
 )
 from fairshuffle.ui import true_shuffle as toggle_module
 from fairshuffle.ui.account import UNEXPECTED, AccountState, AccountStatus
+from fairshuffle.ui.playlists import PlaylistController
+from fairshuffle.ui.shuffle import ShuffleController
 from fairshuffle.ui.tray import TRUE_SHUFFLE, TrayIcon
 from fairshuffle.ui.true_shuffle import (
     HAND_OVER_EARLY_MS,
@@ -656,3 +658,31 @@ def test_a_refused_start_unticks_the_box_and_warns(
 
     assert not tray.true_shuffle_action.isChecked()
     assert shown == ["Open the Spotify app first."]
+
+
+def test_the_picker_switch_and_the_tick_box_stay_in_step(
+    account: FakeAccount, toggle: TrueShuffleController, jobs: HeldJobs
+) -> None:
+    lists = PlaylistController(account, runner=HeldJobs())  # type: ignore[arg-type]
+    shuffles = ShuffleController(account, runner=HeldJobs())  # type: ignore[arg-type]
+    tray = TrayIcon(
+        quit_app=lambda: None,
+        account=account,  # type: ignore[arg-type]
+        playlists=lists,
+        shuffles=shuffles,
+        true_shuffle=toggle,
+    )
+    tray.show_picker()
+    picker = tray.picker
+    assert picker is not None and picker.true_shuffle is not None
+    switch = picker.true_shuffle.switch
+
+    switch.click()  # on from the picker
+    jobs.release()
+    assert tray.true_shuffle_action.isChecked()
+
+    tray.true_shuffle_action.trigger()  # off from the tray menu
+    jobs.release()
+    assert not switch.isChecked()
+    picker.close()
+    tray.hide()

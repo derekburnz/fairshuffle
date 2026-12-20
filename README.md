@@ -42,10 +42,10 @@ Right-click the icon and pick **Sign in to Spotify**. Your browser opens Spotify
 
 ### Shuffle a playlist
 
-1. Left-click the icon, or pick **Shuffle a playlist** in its menu. The picker lists every playlist you own or collaborate on. Playlists you only follow can't be reordered, so they aren't listed.
+1. Left-click the icon, or pick **Shuffle a playlist** in its menu. The picker lists every playlist you own or collaborate on, each with its Spotify cover picture and item count. Playlists you only follow can't be reordered, so they aren't listed.
 2. Pick a playlist. Type in the search box to narrow a long list.
-3. Choose how to write the new order:
-   - **Fast (the box unticked, the default):** rewrites the list in a few seconds. Every song's "date added" becomes now, and local files can't be written back, so FairShuffle asks first if the playlist has any.
+3. Choose how to write the new order, with **Keep date added when shuffling** in **Settings**:
+   - **Fast (unticked, the default):** rewrites the list in a few seconds. Every song's "date added" becomes now, and local files can't be written back, so FairShuffle asks first if the playlist has any.
    - **Keep date added (slower), ticked:** moves the songs one at a time, so dates and local files stay as they were. About 20 seconds for 60 songs. FairShuffle remembers the choice.
 4. Press **Shuffle**. The line under the list shows progress; **Cancel** stops a keep-order shuffle between moves, or a fast one before it starts writing.
 5. When it's done, a notice says "Shuffled" with the playlist's name.
@@ -66,16 +66,16 @@ True Shuffle needs Spotify Premium, because Spotify only lets apps control playb
 
 1. **The first time only:** if you signed in with v0.5.0 or older, pick **Allow playback control** in the tray menu and approve FairShuffle in the browser once more. It asks for two more permissions: seeing what is playing and controlling playback.
 2. In the Spotify app (on this PC or any device), play one of your playlists as usual. It must be one you made or collaborate on, because Spotify only lets apps read the songs of those.
-3. Right-click the FairShuffle icon and tick **True Shuffle**. The song that is playing carries on untouched, and when it ends the rest of the playlist follows in a fair random order. Spotify's shuffle turns off. A notice says how many songs are in the order.
+3. Right-click the FairShuffle icon and tick **True Shuffle**, or turn on the **True Shuffle** switch at the top of the picker. The two are the same switch, and the picker's says **On** or **Off** beside it. The song that is playing carries on untouched, and when it ends the rest of the playlist follows in a fair random order. Spotify's shuffle turns off. A notice says how many songs are in the order.
 4. Go back to Spotify and listen. Once the fair order has started, Next and Previous follow it, and it keeps playing with FairShuffle closed to the tray.
 5. While True Shuffle is on, start any other playlist of yours in Spotify (or the same one again): FairShuffle notices within a few seconds, lets the song you started play out and then plays that playlist in a fresh fair order. Albums, Liked Songs and podcasts play as usual, and True Shuffle waits for your next playlist.
-6. To go back to normal, untick **True Shuffle**. Spotify's shuffle goes back to how you had it, and the playlist carries on from the song that is playing.
+6. To go back to normal, untick **True Shuffle** (or turn the picker's switch off). Spotify's shuffle goes back to how you had it, and the playlist carries on from the song that is playing.
 
 The order is sent to Spotify as a list of songs to play, so nothing is added to your library and the playlist itself is not changed. Local files can't be played this way, so they are left out, and the notice says how many. A very long playlist plays a fair random pick of 1,000 songs; start the playlist again for a fresh pick. If you press Next before the first song ends, the song that comes on plays out in its place, so a song is never cut off.
 
 ### Settings
 
-Pick **Settings** in the tray menu. **Start FairShuffle when I sign in to Windows** puts FairShuffle in the tray each time you sign in (off by default; only the built FairShuffle.exe can do this, and Windows' own Settings > Apps > Startup page shows the same switch). **Keep date added when shuffling** is the same choice as the box in the picker. **Check for updates once a day** (on by default) lets FairShuffle tell you when a new version is out. Changes apply as soon as you tick a box.
+Pick **Settings** in the tray menu. **Start FairShuffle when I sign in to Windows** puts FairShuffle in the tray each time you sign in (off by default; only the built FairShuffle.exe can do this, and Windows' own Settings > Apps > Startup page shows the same switch). **Keep date added when shuffling** picks the slower keep-order mode for **Shuffle**. **Check for updates once a day** (on by default) lets FairShuffle tell you when a new version is out. Changes apply as soon as you tick a box.
 
 ### Updates
 
@@ -174,4 +174,4 @@ FairShuffle is a solo portfolio project run like a team project:
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The Spotify logo the picker shows beside playlist covers is a trademark of Spotify AB, used as Spotify's [design guidelines](https://developer.spotify.com/documentation/design) ask for its content; it is not covered by the MIT license.

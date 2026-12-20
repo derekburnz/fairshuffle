@@ -260,7 +260,9 @@ class TrayIcon(QSystemTrayIcon):
         if account is None or playlists is None or shuffles is None:  # pragma: no cover
             return  # the item is only in the menu with all three
         if self._picker is None:
-            self._picker = PlaylistPicker(account, playlists, shuffles)
+            self._picker = PlaylistPicker(
+                account, playlists, shuffles, true_shuffle=self._true_shuffle
+            )
         self._picker.open()
 
     def show_finished(self, finished: Finished) -> None:
