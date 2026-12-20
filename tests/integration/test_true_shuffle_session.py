@@ -226,6 +226,33 @@ def test_unticked_while_it_waits_for_the_end_nothing_is_played(
     assert plays(app) == []
 
 
+def test_unticked_after_the_play_nothing_more_is_sent(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    app.shuffle = True
+    app.deferred_shuffle = True  # the first play starts on Spotify's pick, so it would go again
+    near_the_end(app)
+    answers = iter([True, True])  # wanted up to the play, then the user unticks
+
+    hand_over(client, session, still_wanted=lambda: next(answers, False))
+
+    assert len(plays(app)) == 1
+
+
+def test_unticked_before_the_wait_nothing_is_sent(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    app.shuffle = True  # would need turning off again
+    near_the_end(app)
+    before = len(app.commands())
+
+    hand_over(client, session, still_wanted=lambda: False)
+
+    assert len(app.commands()) == before
+
+
 def test_a_song_that_comes_on_first_plays_out_instead(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:

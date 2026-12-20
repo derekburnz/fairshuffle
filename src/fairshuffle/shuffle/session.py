@@ -222,6 +222,8 @@ def hand_over(
         return seen
     device_id = state.device.id if state is not None and state.device is not None else None
     session = replace(session, device_id=device_id or session.device_id)
+    if not still_wanted():
+        return Look(Seen.OTHER)
     if state is not None and state.shuffle:  # turned back on meanwhile: off, well before the play
         player.set_shuffle(client, False, session.device_id)
     wait_ms = seen.ms_left - PLAY_LEAD_MS - (clock() - asked) * 1000
@@ -230,9 +232,10 @@ def hand_over(
     if not still_wanted():
         return Look(Seen.OTHER)
     try:
-        landed = _play_and_confirm(client, session, sleep)
+        landed = _play_and_confirm(client, session, sleep, still_wanted)
     except SpotifyError:
-        _put_shuffle_back(client, session)
+        if still_wanted():  # once unticked, stop() puts the shuffle back itself
+            _put_shuffle_back(client, session)
         raise
     log.info("True shuffle handed over: %d songs, confirmed %s", len(session.order), landed)
     return replace(session, handed_over=True, confirmed=landed)
@@ -357,10 +360,12 @@ def _play_and_confirm(
     client: SpotifyClient,
     session: Session,
     sleep: Callable[[float], None],
+    still_wanted: Callable[[], bool] = lambda: True,
 ) -> bool:
     """Play our song list from its first song, then read back until Spotify agrees: shuffle
     off and our first song on. Each read waits a moment first, so a read that still shows the
-    song from before (Spotify's reads lag a command) seldom makes the play go again."""
+    song from before (Spotify's reads lag a command) seldom makes the play go again. Nothing
+    is sent again once the user has unticked True Shuffle."""
     device_id = session.device_id
     songs = list(session.order)
     player.play(client, uris=songs, device_id=device_id)
@@ -369,7 +374,7 @@ def _play_and_confirm(
         state = player.playback_state(client)
         if state is not None and _first_song_on(state, session):
             return True
-        if check == CHECKS - 1:
+        if check == CHECKS - 1 or not still_wanted():
             break
         # Shuffle still on, the play not landed, or it landed while Spotify's shuffle was on
         # and so started on Spotify's pick of song: send what is missing, from the top.
