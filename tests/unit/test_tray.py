@@ -10,6 +10,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 from pytestqt.qtbot import QtBot
 
 from fairshuffle.ui.tray import TOOLTIP, TrayIcon
+from fairshuffle.ui.updates import Stage, UpdateController
+from fairshuffle.update.release import CheckResult, Release
 
 
 class QuitRecorder:
@@ -134,3 +136,54 @@ def test_already_running_message_points_at_the_icon(
             "It lives here in the notification area. Right-click the icon for the menu.",
         )
     ]
+
+
+def test_check_for_updates_sits_above_about_and_opens_one_window(
+    qapp: QApplication, quit_app: QuitRecorder, qtbot: QtBot
+) -> None:
+    updates = UpdateController(quit_app, checker=lambda: CheckResult("1.0.1", None))
+    icon = TrayIcon(quit_app=quit_app, updates=updates)
+    labels = [action.text() for action in icon.menu.actions() if not action.isSeparator()]
+    assert labels == ["Check for &updates", "&About FairShuffle", "&Quit"]
+
+    icon.updates_action.trigger()
+    window = icon.update_window
+    assert window is not None and window.isVisible()
+    qtbot.waitUntil(lambda: updates.status.stage is Stage.ANSWERED)
+    icon.updates_action.trigger()
+    assert icon.update_window is window  # brought forward, not a second copy
+    qtbot.waitUntil(lambda: updates.status.stage is Stage.ANSWERED)
+    window.hide()
+    icon.hide()
+
+
+def test_the_daily_notice_opens_the_window_when_clicked(
+    qapp: QApplication, quit_app: QuitRecorder, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    new = Release("1.2.0", "https://github.com/x", "https://github.com/x.exe", 1, None, None)
+    updates = UpdateController(quit_app, checker=lambda: CheckResult("1.0.1", new))
+    icon = TrayIcon(quit_app=quit_app, updates=updates)
+    shown: list[str] = []
+    monkeypatch.setattr(icon, "showMessage", lambda title, *_: shown.append(title))
+
+    updates.auto_check()
+    qtbot.waitUntil(lambda: shown == ["FairShuffle 1.2.0 is available"])
+    icon.messageClicked.emit()
+
+    assert icon.update_window is not None and icon.update_window.isVisible()
+    icon.update_window.hide()
+    icon.hide()
+
+
+def test_a_click_on_another_notice_doesnt_open_updates(
+    qapp: QApplication, quit_app: QuitRecorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    updates = UpdateController(quit_app, checker=lambda: CheckResult("1.0.1", None))
+    icon = TrayIcon(quit_app=quit_app, updates=updates)
+    monkeypatch.setattr(icon, "showMessage", lambda *_: None)
+
+    icon.show_already_running()
+    icon.messageClicked.emit()
+
+    assert icon.update_window is None
+    icon.hide()

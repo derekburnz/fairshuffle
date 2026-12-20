@@ -1,6 +1,6 @@
 # Privacy
 
-FairShuffle runs on your PC and talks to one service: Spotify. It has no server of its own, no analytics, no telemetry and no ads, and it never sends anything about you to the people who make it.
+FairShuffle runs on your PC and talks to Spotify, plus GitHub to look for updates. It has no server of its own, no analytics, no telemetry and no ads, and it never sends anything about you to the people who make it.
 
 ## What FairShuffle sends to Spotify
 
@@ -17,13 +17,18 @@ FairShuffle only changes the order of a playlist you pick and press Shuffle or U
 
 "Open in Spotify" opens `spotify:playlist:<id>` in the Spotify app, or `https://open.spotify.com/playlist/<id>` in your browser. The setup window opens the Spotify Developer Dashboard and FairShuffle's setup guide on GitHub only when you press their buttons.
 
+## What FairShuffle asks GitHub
+
+To find updates, FairShuffle asks GitHub's public API (`api.github.com`) for the newest release of FairShuffle: a minute after it starts and then about once a day (again within the hour if a check failed), and whenever you pick **Check for updates** in the tray menu. The request carries no sign-in and nothing about you or your Spotify account, only "FairShuffle" and its version number, which GitHub requires; GitHub sees your IP address as it does for any web page. To stop the daily check, untick **Check for updates once a day** in Settings. If you pick **Update now**, FairShuffle downloads the installer from that release on `github.com` (which hands the download to `objects.githubusercontent.com` or `release-assets.githubusercontent.com`), checks its size and SHA-256 checksum against the ones GitHub publishes for the release and runs it. The checksum comes from the same GitHub release, so it catches a damaged or cut-off download but doesn't prove who made the file; the installer is not code signed yet. GitHub's [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) covers what GitHub does with the requests.
+
 ## What FairShuffle keeps on your PC
 
 | What | Where | Removed by |
 |------|-------|------------|
 | Your Spotify sign-in (refresh token) | Windows Credential Manager, under "FairShuffle" | Sign out in the tray menu |
 | The access token | Memory only, for about an hour | Quitting FairShuffle |
-| Your app's Client ID and your settings | `%APPDATA%\FairShuffle\settings.json` | Deleting the file |
+| Your app's Client ID and your settings, including when FairShuffle last checked for updates | `%APPDATA%\FairShuffle\settings.json` | Deleting the file |
+| A downloaded update's installer, until the next update replaces it | `%LOCALAPPDATA%\FairShuffle\updates` | Deleting the folder |
 | The order of each playlist before its last shuffle, for Undo | `%APPDATA%\FairShuffle\backups` | Deleting the folder |
 | Logs | `%LOCALAPPDATA%\FairShuffle\logs` (rotated, a few MB at most) | Deleting the folder |
 | Start with Windows, when ticked | One value under `HKEY_CURRENT_USER\...\CurrentVersion\Run` | Unticking it, or uninstalling |

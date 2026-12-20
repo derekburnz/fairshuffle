@@ -77,3 +77,30 @@ def test_deeply_nested_json_gives_the_defaults() -> None:
     settings_file().write_text("[" * 99_000, encoding="utf-8")
 
     assert settings.load() == Settings()
+
+
+def test_update_checks_are_on_by_default_and_read_back() -> None:
+    assert settings.load().check_for_updates
+    assert settings.load().last_update_check is None
+
+    assert settings.save(Settings(check_for_updates=False, last_update_check=1_766_000_000))
+
+    assert settings.load() == Settings(check_for_updates=False, last_update_check=1_766_000_000)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"check_for_updates": "no", "last_update_check": "today"}',
+        '{"check_for_updates": 0, "last_update_check": -5}',
+        '{"last_update_check": true}',
+        '{"last_update_check": 1e30}',
+    ],
+)
+def test_odd_update_values_give_the_defaults(text: str) -> None:
+    settings_file().parent.mkdir(parents=True, exist_ok=True)
+    settings_file().write_text(text, encoding="utf-8")
+
+    loaded = settings.load()
+    assert loaded.check_for_updates
+    assert loaded.last_update_check is None

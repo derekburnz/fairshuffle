@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
+from fairshuffle.storage import settings
 from fairshuffle.storage.startup import StartWithWindows
 from fairshuffle.ui.settings_window import (
     START_FAILED,
@@ -20,6 +21,7 @@ from fairshuffle.ui.settings_window import (
     SettingsWindow,
 )
 from fairshuffle.ui.shuffle import ShuffleController
+from fairshuffle.ui.updates import UpdateController
 
 EXE = Path("C:/Program Files/FairShuffle/FairShuffle.exe")
 
@@ -127,3 +129,23 @@ def test_every_box_has_a_shortcut_and_a_description(window: SettingsWindow) -> N
     for box in (window.start_box, window.keep_box):
         assert "&" in box.text()
         assert box.accessibleDescription()
+
+
+def test_the_daily_update_box_follows_the_controller(
+    qtbot: QtBot, shuffles: ShuffleController, registry: FakeRegistry
+) -> None:
+    updates = UpdateController(lambda: None)
+    window = SettingsWindow(shuffles, StartWithWindows(EXE, registry), updates=updates)
+    qtbot.addWidget(window)
+    window.open()
+
+    assert window.updates_box.isVisible() and window.updates_box.isChecked()
+    window.updates_box.click()
+    assert not settings.load().check_for_updates
+    updates.set_auto_check(True)
+    assert window.updates_box.isChecked()
+    window.hide()
+
+
+def test_without_updates_the_box_is_hidden(window: SettingsWindow) -> None:
+    assert not window.updates_box.isVisible()

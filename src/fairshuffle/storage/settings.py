@@ -4,6 +4,8 @@ It holds whether shuffles keep each song's "date added" (keep-order mode, P4-4) 
 v1.0 (D17 A, #50), the Client ID of the user's own Spotify app, entered once in the setup window.
 A Client ID is a public app name, not a secret (sign-in uses PKCE), but it is tied to the user's
 Spotify account, so it is masked in logs like the .env value and never shows in a repr.
+Since V1-4 it also holds whether FairShuffle checks GitHub for updates once a day (on by default)
+and when it last did.
 
 A missing or damaged file gives the defaults, and a file that can't be saved only means the
 choice is forgotten at the next start, so neither ever stops the app. changed() reads the file
@@ -36,6 +38,8 @@ log = logging.getLogger(__name__)
 class Settings:
     keep_date_added: bool = False  # fast mode is the default (D12)
     client_id: str | None = field(default=None, repr=False)  # the user's own Spotify app (D17)
+    check_for_updates: bool = True  # ask GitHub once a day for a newer FairShuffle (V1-4)
+    last_update_check: int | None = None  # when it last did, in seconds since 1970 (UTC)
 
 
 def valid_client_id(text: str) -> bool:
@@ -64,7 +68,16 @@ def load() -> Settings:
         client_id = None
     else:
         mask_secret(client_id)  # masked wherever it is read, before any log line could hold it
-    return Settings(keep_date_added=keep if isinstance(keep, bool) else False, client_id=client_id)
+    check = data.get("check_for_updates", True)
+    last = data.get("last_update_check")
+    if not isinstance(last, int) or isinstance(last, bool) or not 0 <= last < 2**40:
+        last = None
+    return Settings(
+        keep_date_added=keep if isinstance(keep, bool) else False,
+        client_id=client_id,
+        check_for_updates=check if isinstance(check, bool) else True,
+        last_update_check=last,
+    )
 
 
 def save(settings: Settings) -> bool:
@@ -72,7 +85,12 @@ def save(settings: Settings) -> bool:
     path = settings_file()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        data: dict[str, Any] = {"keep_date_added": settings.keep_date_added}
+        data: dict[str, Any] = {
+            "keep_date_added": settings.keep_date_added,
+            "check_for_updates": settings.check_for_updates,
+        }
+        if settings.last_update_check is not None:
+            data["last_update_check"] = settings.last_update_check
         if settings.client_id is not None:
             data["client_id"] = settings.client_id
         _write_atomically(path, json.dumps(data))

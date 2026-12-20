@@ -5,6 +5,8 @@ Two choices, each a tick box with a line under it saying what it does:
 - Start FairShuffle when I sign in to Windows (#173). Off by default. Only the built
   FairShuffle.exe can start with Windows, so from source the box is greyed out and says why.
 - Keep date added when shuffling (slower): the picker's own box (P4-4), kept in step with it.
+- Check for updates once a day (V1-4). On by default; the tray menu's Check for updates works
+  either way.
 
 Changes apply at once, as in Windows' own Settings, so there is no OK or Apply: Close (or Esc)
 only hides the window. The start with Windows box is read from the registry each time the
@@ -29,12 +31,14 @@ from PySide6.QtWidgets import (
 from fairshuffle.storage.startup import StartWithWindows
 from fairshuffle.ui.a11y import announce
 from fairshuffle.ui.shuffle import ShuffleController
+from fairshuffle.ui.updates import AUTO_NOTE, UpdateController
 
 TITLE = "FairShuffle Settings"
 START_WITH_WINDOWS = "&Start FairShuffle when I sign in to Windows"
 START_NOTE = "FairShuffle waits in the tray, ready to shuffle. Off by default."
 START_NOT_AVAILABLE = "Only the installed FairShuffle.exe can start with Windows."
 START_FAILED = "Windows didn't allow the change. Try again, or use Settings > Apps > Startup."
+AUTO_UPDATES = "Check for &updates once a day"
 KEEP_DATE_ADDED = "&Keep date added when shuffling (slower)"
 CHANGE_APP_NOTE = "Use the Client ID of another Spotify developer app. You then sign in again."
 KEEP_NOTE = (
@@ -62,6 +66,7 @@ class SettingsWindow(QWidget):
         shuffles: ShuffleController,
         startup: StartWithWindows,
         change_app: Callable[[], None] | None = None,
+        updates: UpdateController | None = None,
     ) -> None:
         super().__init__(None, Qt.WindowType.Dialog)
         self._shuffles = shuffles
@@ -80,6 +85,16 @@ class SettingsWindow(QWidget):
         self.keep_box.toggled.connect(shuffles.set_keep_date_added)
         shuffles.keep_date_added_changed.connect(self.keep_box.setChecked)
         keep_note = _note(KEEP_NOTE)
+
+        self.updates_box = QCheckBox(AUTO_UPDATES)
+        self.updates_box.setAccessibleDescription(AUTO_NOTE)
+        updates_note = _note(AUTO_NOTE)
+        if updates is not None:
+            self.updates_box.setChecked(updates.auto_check_on)
+            self.updates_box.toggled.connect(updates.set_auto_check)
+            updates.auto_check_changed.connect(self.updates_box.setChecked)
+        self.updates_box.setVisible(updates is not None)
+        updates_note.setVisible(updates is not None)
 
         # Opens the setup window to point FairShuffle at another Spotify app (#50).
         self.change_app_button = QPushButton("Change Spotify &app")
@@ -105,6 +120,9 @@ class SettingsWindow(QWidget):
         layout.addSpacing(10)
         layout.addWidget(self.keep_box)
         layout.addWidget(keep_note)
+        layout.addSpacing(10)
+        layout.addWidget(self.updates_box)
+        layout.addWidget(updates_note)
         layout.addSpacing(10)
         layout.addWidget(self.change_app_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(change_note)
