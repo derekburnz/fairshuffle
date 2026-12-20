@@ -21,6 +21,7 @@ from fairshuffle.ui.picker import PlaylistPicker
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.settings_window import START_FAILED, SettingsWindow
 from fairshuffle.ui.shuffle import ShuffleController
+from fairshuffle.ui.updates import UpdateController
 
 EXE = Path("C:/Program Files/FairShuffle/FairShuffle.exe")
 
@@ -202,7 +203,12 @@ def test_why_the_list_is_empty_is_announced_once(
 def test_every_settings_control_has_a_name_and_tab_order(
     qtbot: QtBot, shuffles: ShuffleController
 ) -> None:
-    window = SettingsWindow(shuffles, StartWithWindows(EXE, FakeRegistry()), lambda: None)
+    window = SettingsWindow(
+        shuffles,
+        StartWithWindows(EXE, FakeRegistry()),
+        lambda: None,
+        UpdateController(lambda: None),
+    )
     qtbot.addWidget(window)
 
     stops = tab_stops(window)
@@ -210,12 +216,14 @@ def test_every_settings_control_has_a_name_and_tab_order(
     assert stops == [
         window.start_box,
         window.keep_box,
+        window.updates_box,
         window.change_app_button,
         window.close_button,
     ]
     assert all(accessible_name(widget) for widget in stops)
     assert window.start_box.accessibleDescription()
     assert window.keep_box.accessibleDescription()
+    assert window.updates_box.accessibleDescription()
 
 
 def test_a_refused_start_with_windows_change_is_announced(

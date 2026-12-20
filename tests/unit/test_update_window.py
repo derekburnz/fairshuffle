@@ -10,8 +10,10 @@ from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
+from fairshuffle.storage import settings
 from fairshuffle.ui.updates import (
     BUSY_NOTE,
+    DAY_SECONDS,
     INSTALL_NOTE,
     PORTABLE_NOTE,
     Stage,
@@ -219,3 +221,97 @@ def test_the_release_page_is_a_fixed_github_address(
 
     assert opened == [page or "https://github.com/derekburnz/fairshuffle/releases/latest"]
     assert all(QUrl(u).host() == "github.com" for u in opened)
+
+
+class Clock:
+    def __init__(self, now: float = 1_766_000_000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def quiet_harness(result: CheckResult | Exception = NEWER) -> tuple[Harness, Clock, list[str]]:
+    harness = Harness(result)
+    clock = Clock()
+    harness.controller._clock = clock  # type: ignore[assignment]
+    found: list[str] = []
+    harness.controller.update_found.connect(lambda latest: found.append(latest.version))
+    return harness, clock, found
+
+
+def answered(harness: Harness) -> bool:
+    return harness.controller.status.stage is Stage.ANSWERED
+
+
+def test_the_daily_check_is_on_by_default_and_tells_once(qapp: QApplication, qtbot: QtBot) -> None:
+    harness, clock, found = quiet_harness()
+
+    harness.controller.auto_check()
+    qtbot.waitUntil(lambda: answered(harness))
+    assert found == ["1.2.0"]
+    assert settings.load().last_update_check == int(clock.now)
+
+    clock.now += DAY_SECONDS - 1  # not a day yet: no request
+    harness.controller.auto_check()
+    assert answered(harness)
+
+    clock.now += 2  # a day on: checks again, but the same version isn't announced twice
+    harness.controller.auto_check()
+    qtbot.waitUntil(lambda: answered(harness))
+    assert found == ["1.2.0"]
+    assert settings.load().last_update_check == int(clock.now)
+
+
+def test_a_manual_check_never_shows_the_notification(qapp: QApplication, qtbot: QtBot) -> None:
+    harness, _clock, found = quiet_harness()
+    harness.controller.check()
+    qtbot.waitUntil(lambda: answered(harness))
+    assert found == []
+
+
+def test_the_settings_box_turns_the_daily_check_off(qapp: QApplication, qtbot: QtBot) -> None:
+    harness, _clock, found = quiet_harness()
+    changes: list[bool] = []
+    harness.controller.auto_check_changed.connect(changes.append)
+
+    harness.controller.set_auto_check(False)
+    harness.controller.auto_check()
+
+    assert not settings.load().check_for_updates
+    assert harness.controller.status.stage is Stage.IDLE  # nothing was asked
+    assert changes == [False]
+    harness.controller.set_auto_check(True)
+    assert settings.load().check_for_updates
+
+
+def test_a_failed_quiet_check_tries_again_later(qapp: QApplication, qtbot: QtBot) -> None:
+    harness, _clock, found = quiet_harness(UpdateCheckFailed("offline"))
+
+    harness.controller.auto_check()
+    qtbot.waitUntil(lambda: answered(harness))
+
+    assert found == []
+    assert settings.load().last_update_check is None  # so the next hourly look checks again
+
+
+def test_the_timer_runs_the_first_check(qapp: QApplication, qtbot: QtBot) -> None:
+    harness, _clock, found = quiet_harness()
+    harness.controller.start_daily_checks(first_ms=10, every_ms=60_000)
+    qtbot.waitUntil(lambda: found == ["1.2.0"])
+    harness.controller.shutdown()
+
+
+def test_the_window_opened_from_the_notice_keeps_the_answer(
+    qapp: QApplication, qtbot: QtBot
+) -> None:
+    harness, _clock, _found = quiet_harness()
+    harness.controller.auto_check()
+    qtbot.waitUntil(lambda: answered(harness))
+    window = UpdateWindow(harness.controller)
+    qtbot.addWidget(window)
+
+    window.open()
+
+    assert answered(harness)  # no second request
+    assert window.update_button.isVisible()

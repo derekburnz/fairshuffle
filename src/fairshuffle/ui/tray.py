@@ -20,6 +20,7 @@ from fairshuffle.ui.setup_window import SetupWindow
 from fairshuffle.ui.shuffle import Action, Finished, ShuffleController
 from fairshuffle.ui.true_shuffle import ToggleState, ToggleStatus, TrueShuffleController
 from fairshuffle.ui.updates import UpdateController, UpdateWindow
+from fairshuffle.update.release import Release
 
 TOOLTIP = "FairShuffle"
 THEME_CHECK_MS = 2000  # how often the icon checks the taskbar colour (#44)
@@ -29,6 +30,7 @@ PLAY_TIP = (
     "Play it from track 1 with Spotify's shuffle off. If the old order shows, sort the playlist "
     "by Custom order."
 )
+UPDATE_TIP = "Click here, or pick Check for updates in the menu, to install it."
 UNDONE = "The order from before the shuffle is back."
 TRUE_SHUFFLE = "&True Shuffle"
 TRUE_SHUFFLE_TIP = (
@@ -119,6 +121,7 @@ class TrayIcon(QSystemTrayIcon):
         self._about_box: QMessageBox | None = None
         self._updates = updates
         self._update_window: UpdateWindow | None = None
+        self._update_toast_showing = False  # the last notification was "update available"
         self._picker: PlaylistPicker | None = None
         self.setToolTip(TOOLTIP)
 
@@ -168,6 +171,8 @@ class TrayIcon(QSystemTrayIcon):
         self.updates_action.triggered.connect(self.show_updates)
         if updates is not None:
             self.menu.addAction(self.updates_action)
+            updates.update_found.connect(self.show_update_found)
+            self.messageClicked.connect(self._on_message_clicked)
         self.about_action = QAction("&About FairShuffle", self.menu)
         self.about_action.triggered.connect(self.show_about)
         self.quit_action = QAction("&Quit", self.menu)
@@ -206,7 +211,9 @@ class TrayIcon(QSystemTrayIcon):
         if self._settings_window is None:
             startup = self._startup if self._startup is not None else StartWithWindows()
             change_app = self.show_setup if self._account is not None else None
-            self._settings_window = SettingsWindow(self._shuffles, startup, change_app)
+            self._settings_window = SettingsWindow(
+                self._shuffles, startup, change_app, updates=self._updates
+            )
         self._settings_window.open()
 
     @property
@@ -221,6 +228,26 @@ class TrayIcon(QSystemTrayIcon):
         if self._update_window is None:
             self._update_window = UpdateWindow(self._updates)
         self._update_window.open()
+
+    def show_update_found(self, latest: Release) -> None:
+        """The daily check found a newer FairShuffle: say so once; a click opens the window."""
+        self._notify(
+            f"FairShuffle {latest.version} is available",
+            UPDATE_TIP,
+            QSystemTrayIcon.MessageIcon.Information,
+            15000,
+        )
+        self._update_toast_showing = True
+
+    def _notify(self, title: str, text: str, icon: QSystemTrayIcon.MessageIcon, msecs: int) -> None:
+        """Every notification goes through here, so a click knows which one it was."""
+        self._update_toast_showing = False
+        self.showMessage(title, text, icon, msecs)
+
+    def _on_message_clicked(self) -> None:
+        if self._update_toast_showing:
+            self._update_toast_showing = False
+            self.show_updates()
 
     @property
     def picker(self) -> PlaylistPicker | None:
@@ -248,7 +275,7 @@ class TrayIcon(QSystemTrayIcon):
         what = "shuffle" if finished.action is Action.SHUFFLE else "Undo"
         if outcome.result is not Result.DONE:
             title, text = f"The {what} of {name} didn't finish", NOT_FINISHED
-            self.showMessage(title, text, QSystemTrayIcon.MessageIcon.Warning, 10000)
+            self._notify(title, text, QSystemTrayIcon.MessageIcon.Warning, 10000)
             return
         if finished.action is Action.SHUFFLE:
             title, text = f"Shuffled {name}", PLAY_TIP
@@ -256,7 +283,7 @@ class TrayIcon(QSystemTrayIcon):
             title, text = f"Put back {name}", UNDONE
         if outcome.message:  # e.g. local files a fast Undo couldn't put back
             text = f"{text} {outcome.message}"
-        self.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information, 10000)
+        self._notify(title, text, QSystemTrayIcon.MessageIcon.Information, 10000)
 
     def show_account_status(self, status: AccountStatus) -> None:
         """Bring the account lines of the menu up to date, and pass on any message once."""
@@ -280,7 +307,7 @@ class TrayIcon(QSystemTrayIcon):
             self._offer_setup = False  # once per start; the menu item opens it after that
             self.show_setup()
         elif status.message:
-            self.showMessage(TOOLTIP, status.message, QSystemTrayIcon.MessageIcon.Information, 5000)
+            self._notify(TOOLTIP, status.message, QSystemTrayIcon.MessageIcon.Information, 5000)
 
     @property
     def setup_window(self) -> SetupWindow | None:
@@ -312,11 +339,11 @@ class TrayIcon(QSystemTrayIcon):
                 if status.warning
                 else QSystemTrayIcon.MessageIcon.Information
             )
-            self.showMessage(status.title or "True Shuffle", status.message, icon, 8000)
+            self._notify(status.title or "True Shuffle", status.message, icon, 8000)
 
     def show_already_running(self) -> None:
         """Answer a second launch by pointing at this icon instead of adding another one."""
-        self.showMessage(
+        self._notify(
             "FairShuffle is already running",
             "It lives here in the notification area. Right-click the icon for the menu.",
             QSystemTrayIcon.MessageIcon.Information,

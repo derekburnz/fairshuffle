@@ -32,7 +32,7 @@ Prefer not to install? The release also has a portable zip: unzip it anywhere yo
 
 | The picker during a shuffle | Settings | The tray menu |
 |---|---|---|
-| ![The picker shuffling Road Trip, 31 of 59 steps, about 10 seconds left](docs/screenshots/picker-progress.png) | ![The Settings window with Start with Windows and Keep date added](docs/screenshots/settings-window.png) | ![The tray menu: Sign out, Shuffle a playlist, Settings, About and Quit](docs/screenshots/tray-menu.png) |
+| ![The picker shuffling Road Trip, 31 of 59 steps, about 10 seconds left](docs/screenshots/picker-progress.png) | ![The Settings window with Start with Windows, Keep date added and Check for updates once a day](docs/screenshots/settings-window.png) | ![The tray menu: Sign out, Shuffle a playlist, Settings, Check for updates, About and Quit](docs/screenshots/tray-menu.png) |
 
 ## Using FairShuffle
 
@@ -74,7 +74,13 @@ The order is sent to Spotify as a list of songs to play, so nothing is added to 
 
 ### Settings
 
-Pick **Settings** in the tray menu. **Start FairShuffle when I sign in to Windows** puts FairShuffle in the tray each time you sign in (off by default; only the built FairShuffle.exe can do this, and Windows' own Settings > Apps > Startup page shows the same switch). **Keep date added when shuffling** is the same choice as the box in the picker. Changes apply as soon as you tick a box.
+Pick **Settings** in the tray menu. **Start FairShuffle when I sign in to Windows** puts FairShuffle in the tray each time you sign in (off by default; only the built FairShuffle.exe can do this, and Windows' own Settings > Apps > Startup page shows the same switch). **Keep date added when shuffling** is the same choice as the box in the picker. **Check for updates once a day** (on by default) lets FairShuffle tell you when a new version is out. Changes apply as soon as you tick a box.
+
+### Updates
+
+Pick **Check for updates** in the tray menu at any time. When a newer FairShuffle is out, **Update now** downloads the installer from the GitHub release, checks its SHA-256 checksum, closes FairShuffle, installs the new version over the old one and opens it again; your sign-in and settings stay. The daily check shows a notification instead; click it to open the same window. A portable zip copy, or a run from source, can't update itself and gets **Open download page** instead. FairShuffle 1.0.1 and older don't have the button, so install the first version that does by hand once.
+
+![The update window: FairShuffle 1.1.0 is available, with What's new, Update now and Close](docs/screenshots/update-window.png)
 
 ### If something goes wrong
 

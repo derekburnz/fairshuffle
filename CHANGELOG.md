@@ -4,6 +4,10 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+
+- **Check for updates** in the tray menu asks GitHub for the newest FairShuffle. **Update now** downloads the installer, checks its size and SHA-256 checksum, closes FairShuffle, installs the update and opens the new version. FairShuffle also checks quietly once a day and shows a notification when an update is out; **Check for updates once a day** in Settings turns that off (V1-4).
+
 ### Changed
 
 - Tray menu items and the Settings window's "Change Spotify app" button no longer end in three dots (V1-1).

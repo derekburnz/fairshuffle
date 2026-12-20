@@ -252,6 +252,7 @@ def run() -> int:
     )
     instance.activation_requested.connect(tray.show_already_running)
     tray.show()
+    updates.start_daily_checks()  # quiet, and only when Settings leaves it on (V1-4)
     account.start()  # resumes a saved sign-in without the browser
     exit_code = app.exec()
     log.info("FairShuffle quit with exit code %d", exit_code)

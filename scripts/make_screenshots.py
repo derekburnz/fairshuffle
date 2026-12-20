@@ -42,6 +42,13 @@ from fairshuffle.ui.settings_window import SettingsWindow  # noqa: E402
 from fairshuffle.ui.setup_window import SetupWindow  # noqa: E402
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController  # noqa: E402
 from fairshuffle.ui.tray import TrayIcon  # noqa: E402
+from fairshuffle.ui.updates import (  # noqa: E402
+    Stage,
+    UpdateController,
+    UpdateStatus,
+    UpdateWindow,
+)
+from fairshuffle.update.release import CheckResult, Release  # noqa: E402
 
 OUT = ROOT / "docs" / "screenshots"
 BACKGROUND = QColor("#e8ecf1")  # a soft grey behind each window, like the earlier screenshots
@@ -214,7 +221,25 @@ def main() -> int:
     save(shot(setup), "setup-window.png")
     setup.hide()
 
-    settings = SettingsWindow(shuffles, StartWithWindows(EXE, StandInRegistry()), lambda: None)
+    # A made-up newer release, shown without asking GitHub (V1-4).
+    updates = UpdateController(app.quit, can_install=lambda: True)
+    stand_in = Release(
+        version="1.1.0",
+        page_url="https://github.com/derekburnz/fairshuffle/releases/tag/v1.1.0",
+        installer_url="https://github.com/derekburnz/fairshuffle/releases/download/v1.1.0/x.exe",
+        installer_size=1,
+        installer_sha256=None,
+        checksum_url=None,
+    )
+    update_window = UpdateWindow(updates)
+    update_window.show()
+    updates._set(UpdateStatus(Stage.ANSWERED, result=CheckResult("1.0.1", stand_in)))  # noqa: SLF001
+    save(shot(update_window), "update-window.png")
+    update_window.hide()
+
+    settings = SettingsWindow(
+        shuffles, StartWithWindows(EXE, StandInRegistry()), lambda: None, updates=updates
+    )
     settings.open()
     save(shot(settings), "settings-window.png")
     settings.hide()
@@ -225,6 +250,7 @@ def main() -> int:
         playlists=lists,
         shuffles=shuffles,
         taskbar_light=lambda: False,
+        updates=updates,
     )
     tray.menu.adjustSize()
     save(framed(tray.menu.grab().toImage()), "tray-menu.png")

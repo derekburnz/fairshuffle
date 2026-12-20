@@ -6,6 +6,11 @@ checks it (update/installer.py), starts it and quits, and the installer puts the
 place and starts it again. A copy the installer didn't put on this PC (the portable zip, or a run
 from source) gets "Open download page" instead, since updating it would leave a second copy.
 
+FairShuffle also checks by itself (V1-4 A): a minute after it starts, then hourly it asks
+whether a day has passed since the last check, and if so checks quietly. A newer release shows a
+notification that opens this window; a failed quiet check is only logged. Settings has a box to
+turn the daily check off, and the time of the last check is kept in settings.json.
+
 The window never updates while a shuffle or an Undo is running: quitting then would stop the
 run part way, so "Update now" waits, greyed out, and says why.
 """
@@ -15,13 +20,14 @@ from __future__ import annotations
 import enum
 import logging
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import requests
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QUrl, Signal
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeyEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -33,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from fairshuffle import __version__
+from fairshuffle.storage import settings
 from fairshuffle.ui.a11y import announce
 from fairshuffle.update import installer, release
 from fairshuffle.update.installer import UpdateFailed
@@ -52,6 +59,11 @@ PORTABLE_NOTE = (
 BUSY_NOTE = "Wait for the shuffle to finish, then update."
 DOWNLOADING = "Downloading FairShuffle {latest}\u2026"
 STARTING = "Starting the installer. FairShuffle will close and open again."
+
+AUTO_NOTE = "Asks GitHub for a newer FairShuffle. Nothing about you is sent."
+DAY_SECONDS = 24 * 60 * 60
+FIRST_CHECK_MS = 60_000  # a minute after start, once the sign-in check is done
+RECHECK_MS = 60 * 60 * 1000  # then hourly, to see whether a day has passed
 
 log = logging.getLogger(__name__)
 
@@ -101,6 +113,8 @@ class UpdateController(QObject):
     """Checks GitHub, downloads and starts the installer, and reports each step."""
 
     status_changed = Signal(object)  # an UpdateStatus
+    update_found = Signal(object)  # a Release, once per version, from a quiet daily check
+    auto_check_changed = Signal(bool)
 
     def __init__(
         self,
@@ -110,6 +124,7 @@ class UpdateController(QObject):
         downloader: Downloader | None = None,
         start_installer: Callable[[Path], None] = installer.start_installer,
         can_install: Callable[[], bool] = installer.can_install_here,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         super().__init__()
         self._quit_app = quit_app
@@ -122,7 +137,43 @@ class UpdateController(QObject):
         self._relay = _Relay()
         self._relay.progress.connect(self._on_progress)
         self._relays: set[_Relay] = set()
+        self._clock = clock
+        self._quiet = False
+        self._announced: set[str] = set()
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self.auto_check)
         self.status = UpdateStatus(Stage.IDLE)
+
+    @property
+    def auto_check_on(self) -> bool:
+        return settings.load().check_for_updates
+
+    def set_auto_check(self, on: bool) -> None:
+        """The Settings box: turn the daily check on or off, saved at once."""
+        if on != self.auto_check_on:
+            settings.save(settings.changed(check_for_updates=on))
+            log.info("Daily update check turned %s", "on" if on else "off")
+        self.auto_check_changed.emit(on)
+
+    def start_daily_checks(
+        self, first_ms: int = FIRST_CHECK_MS, every_ms: int = RECHECK_MS
+    ) -> None:
+        """Check a minute after start, then look hourly for a day since the last check."""
+        QTimer.singleShot(first_ms, self, self.auto_check)
+        self._timer.start(every_ms)
+
+    def auto_check(self) -> None:
+        """A quiet check, when the box is ticked and a day has passed since the last one."""
+        saved = settings.load()
+        if not saved.check_for_updates:
+            return
+        last = saved.last_update_check
+        if last is not None and 0 <= self._clock() - last < DAY_SECONDS:
+            return
+        if self.status.stage in (Stage.CHECKING, Stage.DOWNLOADING, Stage.INSTALLING):
+            return
+        self._quiet = True
+        self.check()
 
     @property
     def can_install(self) -> bool:
@@ -136,6 +187,8 @@ class UpdateController(QObject):
         """Ask GitHub for the newest release, unless a check or a download is under way."""
         if self.status.stage in (Stage.CHECKING, Stage.DOWNLOADING, Stage.INSTALLING):
             return
+        if not self._quiet:
+            log.info("Update check: asked from the menu")
         self._set(UpdateStatus(Stage.CHECKING))
         self._run(self._check_job, self._on_checked)
 
@@ -176,8 +229,9 @@ class UpdateController(QObject):
         opener(QUrl(page))
 
     def shutdown(self) -> None:
-        """At Quit: stop a download so its thread ends with the app."""
+        """At Quit: stop a download so its thread ends with the app, and the daily timer."""
         self._cancel.set()
+        self._timer.stop()
 
     def _check_job(self) -> CheckResult | UpdateCheckFailed:
         try:
@@ -186,14 +240,20 @@ class UpdateController(QObject):
             return error
 
     def _on_checked(self, outcome: object) -> None:
-        if isinstance(outcome, CheckResult):
-            if outcome.newer and outcome.latest is not None:
-                log.info("Update check: FairShuffle %s is available", outcome.latest.version)
-            else:
-                log.info("Update check: up to date")
-            self._set(UpdateStatus(Stage.ANSWERED, result=outcome))
-        else:
+        quiet, self._quiet = self._quiet, False
+        if not isinstance(outcome, CheckResult):
             self._set(UpdateStatus(Stage.ANSWERED, error=str(outcome)))
+            return  # a quiet check tries again within the hour; the log says why
+        settings.save(settings.changed(last_update_check=int(self._clock())))
+        latest = outcome.latest
+        if outcome.newer and latest is not None:
+            log.info("Update check: FairShuffle %s is available", latest.version)
+        else:
+            log.info("Update check: up to date")
+        self._set(UpdateStatus(Stage.ANSWERED, result=outcome))
+        if quiet and outcome.newer and latest is not None and latest.version not in self._announced:
+            self._announced.add(latest.version)
+            self.update_found.emit(latest)
 
     def _on_progress(self, done: int, total: int) -> None:
         if self.status.stage is Stage.DOWNLOADING:
@@ -289,11 +349,15 @@ class UpdateWindow(QWidget):
         self.show_status(updates.status)
 
     def open(self) -> None:
-        """Show the window in front and start a check, unless one is already under way."""
+        """Show the window in front and check GitHub, unless a check or download is under way
+        or a newer release was just found (the notification's click)."""
         self.show()
         self.raise_()
         self.activateWindow()
-        self._updates.check()
+        status = self._updates.status
+        found = status.stage is Stage.ANSWERED and status.result is not None and status.result.newer
+        if not found or status.error:
+            self._updates.check()
 
     def show_status(self, status: UpdateStatus) -> None:
         current = status.result.current if status.result else __version__
@@ -344,6 +408,7 @@ class UpdateWindow(QWidget):
         self.close_button.setEnabled(status.stage is not Stage.INSTALLING)
         default = self.update_button if self.update_button.isVisible() else self.close_button
         default.setDefault(True)
+        self.adjustSize()  # the note's length changes with each stage; never cut it off
         announce(self.headline, headline)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802  # Qt's name
