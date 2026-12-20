@@ -19,6 +19,7 @@ from fairshuffle.ui.settings_window import SettingsWindow
 from fairshuffle.ui.setup_window import SetupWindow
 from fairshuffle.ui.shuffle import Action, Finished, ShuffleController
 from fairshuffle.ui.true_shuffle import ToggleState, ToggleStatus, TrueShuffleController
+from fairshuffle.ui.updates import UpdateController, UpdateWindow
 
 TOOLTIP = "FairShuffle"
 THEME_CHECK_MS = 2000  # how often the icon checks the taskbar colour (#44)
@@ -89,6 +90,7 @@ class TrayIcon(QSystemTrayIcon):
         taskbar_light: Callable[[], bool] = taskbar_is_light,
         startup: StartWithWindows | None = None,
         offer_setup: bool = True,
+        updates: UpdateController | None = None,
     ) -> None:
         super().__init__(parent)
         self._startup = startup
@@ -115,6 +117,8 @@ class TrayIcon(QSystemTrayIcon):
         self._shuffles = shuffles
         self._true_shuffle = true_shuffle
         self._about_box: QMessageBox | None = None
+        self._updates = updates
+        self._update_window: UpdateWindow | None = None
         self._picker: PlaylistPicker | None = None
         self.setToolTip(TOOLTIP)
 
@@ -159,6 +163,11 @@ class TrayIcon(QSystemTrayIcon):
         self.settings_action.triggered.connect(self.show_settings)
         if shuffles is not None:
             self.menu.addAction(self.settings_action)
+        # Asks GitHub for a newer FairShuffle and can install it (V1-4).
+        self.updates_action = QAction("Check for &updates", self.menu)
+        self.updates_action.triggered.connect(self.show_updates)
+        if updates is not None:
+            self.menu.addAction(self.updates_action)
         self.about_action = QAction("&About FairShuffle", self.menu)
         self.about_action.triggered.connect(self.show_about)
         self.quit_action = QAction("&Quit", self.menu)
@@ -199,6 +208,19 @@ class TrayIcon(QSystemTrayIcon):
             change_app = self.show_setup if self._account is not None else None
             self._settings_window = SettingsWindow(self._shuffles, startup, change_app)
         self._settings_window.open()
+
+    @property
+    def update_window(self) -> UpdateWindow | None:
+        """The updates window once it has been opened, otherwise None."""
+        return self._update_window
+
+    def show_updates(self) -> None:
+        """Open the updates window and check GitHub, or bring the window forward."""
+        if self._updates is None:  # pragma: no cover
+            return  # the item is only in the menu with an UpdateController
+        if self._update_window is None:
+            self._update_window = UpdateWindow(self._updates)
+        self._update_window.open()
 
     @property
     def picker(self) -> PlaylistPicker | None:

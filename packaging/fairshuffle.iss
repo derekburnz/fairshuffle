@@ -23,6 +23,8 @@
 
 #define AppName "FairShuffle"
 #define AppExe "FairShuffle.exe"
+; FairShuffle holds this named mutex while it runs (src/fairshuffle/update/installer.py). Never change it.
+#define RunningMutex "FairShuffle.Running"
 
 [Setup]
 ; AppId names this app to Windows across versions, so an upgrade replaces the old copy. Never change it.
@@ -80,3 +82,36 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupA
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; An in-app update (V1-4) runs this installer with /SILENT /RELAUNCH=1: start the new FairShuffle
+; once the files are in place, as the user who pressed "Update now".
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: RelaunchAfterUpdate
+
+[Code]
+function RelaunchRequested: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
+function RelaunchAfterUpdate: Boolean;
+begin
+  Result := WizardSilent and RelaunchRequested;
+end;
+
+// FairShuffle starts this installer and then quits. Wait up to 30 seconds for it to finish
+// quitting, so its files are free to replace; after that Restart Manager (/CLOSEAPPLICATIONS)
+// asks it to close as it would any app.
+function InitializeSetup: Boolean;
+var
+  Waited: Integer;
+begin
+  Result := True;
+  if RelaunchRequested then
+  begin
+    Waited := 0;
+    while CheckForMutexes('{#RunningMutex}') and (Waited < 30000) do
+    begin
+      Sleep(250);
+      Waited := Waited + 250;
+    end;
+  end;
+end;

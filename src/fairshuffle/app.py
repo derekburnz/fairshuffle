@@ -30,6 +30,8 @@ from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import ShuffleController
 from fairshuffle.ui.tray import TrayIcon
 from fairshuffle.ui.true_shuffle import TrueShuffleController
+from fairshuffle.ui.updates import UpdateController
+from fairshuffle.update.installer import hold_running_mutex
 
 APP_NAME = "FairShuffle"
 
@@ -219,6 +221,7 @@ def run() -> int:
     if not instance.acquire():
         return 0  # FairShuffle is already running; that copy shows the user where its icon is
     log.info("FairShuffle %s starting", __version__)
+    hold_running_mutex()  # an update's installer waits for this copy to quit (V1-4)
     if not QSystemTrayIcon.isSystemTrayAvailable():
         log.error("The Windows notification area is not available; exiting")
         QMessageBox.critical(
@@ -237,12 +240,15 @@ def run() -> int:
     app.aboutToQuit.connect(instance.release)
     playlists = PlaylistController(account)
     true_shuffle = TrueShuffleController(account)
+    updates = UpdateController(app.quit, busy=lambda: shuffles.running is not None)
+    app.aboutToQuit.connect(updates.shutdown)
     tray = TrayIcon(
         quit_app=app.quit,
         account=account,
         playlists=playlists,
         shuffles=shuffles,
         true_shuffle=true_shuffle,
+        updates=updates,
     )
     instance.activation_requested.connect(tray.show_already_running)
     tray.show()
