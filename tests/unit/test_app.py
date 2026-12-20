@@ -214,3 +214,15 @@ def test_a_logging_problem_never_stops_the_app(
     app.start_logging()
 
     assert caplog.messages == ["Logging to a file is off: Permission denied"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "quiet"),
+    [
+        (["FairShuffle.exe"], False),  # Start menu, desktop icon, the installer's last page
+        (["FairShuffle.exe", "--background"], True),  # Windows sign-in (the Run entry)
+        (["--background"], False),  # only arguments count, not the program name
+    ],
+)
+def test_only_the_sign_in_start_is_quiet(argv: list[str], quiet: bool) -> None:
+    assert app.started_quietly(argv) is quiet

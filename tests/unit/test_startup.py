@@ -10,7 +10,7 @@ import pytest
 from fakes.fake_registry import FakeRegistry
 
 from fairshuffle.storage import startup
-from fairshuffle.storage.startup import StartWithWindows, command_for
+from fairshuffle.storage.startup import StartWithWindows, command_for, legacy_command_for
 
 EXE = Path("C:/Program Files/FairShuffle/FairShuffle.exe")
 
@@ -24,7 +24,7 @@ def test_turning_it_on_writes_the_quoted_exe_path_and_off_removes_it() -> None:
     start = StartWithWindows(EXE, registry)
 
     assert start.set_on(True)
-    assert registry.value == f'"{EXE}"' == command_for(EXE)
+    assert registry.value == f'"{EXE}" --background' == command_for(EXE)  # stays in the tray
     assert start.is_on()
 
     assert start.set_on(False)
@@ -108,3 +108,38 @@ def test_the_real_registry_can_be_read() -> None:
 
     assert value is None or isinstance(value, str)
     assert isinstance(registry.switched_off(), bool)
+
+
+def test_an_entry_from_before_the_flag_still_counts_as_on() -> None:
+    registry = FakeRegistry(legacy_command_for(EXE))
+
+    assert StartWithWindows(EXE, registry).is_on()
+
+
+def test_an_entry_from_before_the_flag_gains_it_at_start() -> None:
+    registry = FakeRegistry(legacy_command_for(EXE), switched_off=True)
+
+    StartWithWindows(EXE, registry).refresh_entry()
+
+    assert registry.value == command_for(EXE)
+    assert registry.off_in_windows  # Windows' own switch is left as the user set it
+
+
+@pytest.mark.parametrize("saved", [None, '"D:/old/FairShuffle/FairShuffle.exe"'])
+def test_refreshing_never_adds_or_moves_an_entry(saved: str | None) -> None:
+    registry = FakeRegistry(saved)
+
+    StartWithWindows(EXE, registry).refresh_entry()
+
+    assert registry.value == saved
+
+
+def test_a_refused_refresh_is_logged_and_ignored(caplog: pytest.LogCaptureFixture) -> None:
+    registry = FakeRegistry(legacy_command_for(EXE))
+    registry.refuse = True
+
+    with caplog.at_level(logging.WARNING):
+        StartWithWindows(EXE, registry).refresh_entry()
+
+    assert "PermissionError" in caplog.text
+    assert str(EXE) not in caplog.text

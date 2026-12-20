@@ -66,7 +66,7 @@ def test_ticking_start_with_windows_adds_the_entry_at_once(
     window: SettingsWindow, registry: FakeRegistry
 ) -> None:
     window.start_box.setChecked(True)
-    assert registry.value == f'"{EXE}"'
+    assert registry.value == f'"{EXE}" --background'
 
     window.start_box.setChecked(False)
     assert registry.value is None

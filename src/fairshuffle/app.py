@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from fairshuffle import __version__
 from fairshuffle.storage.logging_setup import setup_logging
+from fairshuffle.storage.startup import BACKGROUND, StartWithWindows
 from fairshuffle.ui.account import AccountController
 from fairshuffle.ui.icons import app_icon
 from fairshuffle.ui.playlists import PlaylistController
@@ -119,11 +121,15 @@ class SingleInstance(QObject):
     def listening(self) -> bool:
         return self._server is not None
 
-    def acquire(self) -> bool:
-        """Return True if this copy should run. The first copy then listens for later launches."""
+    def acquire(self, announce: bool = True) -> bool:
+        """Return True if this copy should run. The first copy then listens for later launches.
+
+        With announce False (a quiet start at Windows sign-in, V1-9) a later copy exits without
+        telling the first one, so a copy already running doesn't open its window.
+        """
         if self._take_lock() or self._lock_unusable():
             return True
-        if self._notify_first_copy():
+        if announce and self._notify_first_copy():
             return False  # the running copy logs the handover, so this copy never opens the log
         # Nobody answered. Either the first copy is still starting, or a crash left a lock file
         # behind that Qt can't read. Removing it fails while its owner is alive, so this only
@@ -183,7 +189,7 @@ class SingleInstance(QObject):
                 self._last_notice = now
                 notify = True
         if notify:
-            log.info("FairShuffle was launched again; pointing the user at the tray icon")
+            log.info("FairShuffle was launched again; bringing it forward")
             self.activation_requested.emit()
 
     def _notify_first_copy(self) -> bool:
@@ -213,13 +219,21 @@ def create_application() -> QApplication:
     return app
 
 
+def started_quietly(argv: Sequence[str]) -> bool:
+    """True when Windows started FairShuffle at sign-in (the Run entry passes --background):
+    then it stays in the tray. Started by the user, from the Start menu, a desktop icon or the
+    installer, it opens the picker (V1-9)."""
+    return BACKGROUND in argv[1:]
+
+
 def run() -> int:
     """Start FairShuffle and return its exit code once the user picks Quit."""
     start_logging()
     app = create_application()
+    quiet = started_quietly(sys.argv)
     instance = SingleInstance()
-    if not instance.acquire():
-        return 0  # FairShuffle is already running; that copy shows the user where its icon is
+    if not instance.acquire(announce=not quiet):
+        return 0  # FairShuffle is already running; that copy comes forward unless this was quiet
     log.info("FairShuffle %s starting", __version__)
     hold_running_mutex()  # an update's installer waits for this copy to quit (V1-4)
     if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -250,8 +264,11 @@ def run() -> int:
         true_shuffle=true_shuffle,
         updates=updates,
     )
-    instance.activation_requested.connect(tray.show_already_running)
+    instance.activation_requested.connect(tray.show_on_launch)
     tray.show()
+    if not quiet:
+        tray.open_picker_when_signed_in()
+    StartWithWindows().refresh_entry()  # an entry saved by 1.1 or older gains --background
     updates.start_daily_checks()  # quiet, and only when Settings leaves it on (V1-4)
     account.start()  # resumes a saved sign-in without the browser
     exit_code = app.exec()

@@ -3,7 +3,10 @@
 Windows starts every program named under the user's Run key at sign-in:
 HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run. Writing there needs no admin
 rights, touches only this user, and Windows' own Settings > Apps > Startup page lists the entry,
-so the user can see and switch it off there too. The value is the quoted path of FairShuffle.exe.
+so the user can see and switch it off there too. The value is the quoted path of FairShuffle.exe
+followed by --background, so a start at sign-in stays in the tray while a start by the user opens
+the picker (V1-9). An entry saved by 1.1 or older, without the flag, still counts as on and gains
+the flag the next time FairShuffle starts.
 
 Only the built FairShuffle.exe can start with Windows: from source the program is a Python
 launcher, which Smart App Control may block and which would open a console window. The registry
@@ -26,6 +29,7 @@ from typing import Protocol
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 VALUE_NAME = "FairShuffle"
+BACKGROUND = "--background"  # the Run entry's flag: start in the tray without opening a window
 
 log = logging.getLogger(__name__)
 
@@ -104,6 +108,11 @@ def built_exe() -> Path | None:
 
 
 def command_for(exe: Path) -> str:
+    return f'"{exe}" {BACKGROUND}'
+
+
+def legacy_command_for(exe: Path) -> str:
+    """The entry 1.1 and older saved: the path alone, which now would open the picker."""
     return f'"{exe}"'
 
 
@@ -129,11 +138,27 @@ class StartWithWindows:
         if self.exe is None:
             return False
         try:
-            if not _same_command(self._registry.read(), command_for(self.exe)):
+            saved = self._registry.read()
+            if not (
+                _same_command(saved, command_for(self.exe))
+                or _same_command(saved, legacy_command_for(self.exe))
+            ):
                 return False
             return not self._registry.switched_off()
         except OSError:
             return False
+
+    def refresh_entry(self) -> None:
+        """Give an entry saved by 1.1 or older the --background flag. Leaves Windows' own on/off
+        switch for it as it is, and never adds an entry the user didn't turn on."""
+        if self.exe is None:
+            return
+        try:
+            if _same_command(self._registry.read(), legacy_command_for(self.exe)):
+                self._registry.write(command_for(self.exe))
+                log.info("Start with Windows entry updated to start in the tray")
+        except OSError as error:
+            log.warning("Updating the start with Windows entry failed (%s)", type(error).__name__)
 
     def set_on(self, on: bool) -> bool:
         """Add or remove the entry. Returns False (and logs, without the path) when Windows
