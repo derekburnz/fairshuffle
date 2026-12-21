@@ -4,6 +4,10 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-20
+
+A now playing panel in the picker, Check for updates beside the version number, and the picker opening when you start FairShuffle. The first release that 1.1.0 can install from inside the app (V1-14).
+
 ### Added
 
 - A **Now playing** panel on the right of the picker shows the song playing in Spotify with its cover, title, artist and time, Previous, Play or Pause and Next buttons, and the songs up next. The **Now playing** button by "Your playlists" hides or shows it, and FairShuffle remembers which. It reads Spotify only while it is on screen, and the buttons need Spotify Premium (V1-10).
@@ -157,7 +161,8 @@ Creation (M1).
 - Rotating logs with tokens, codes, secrets and the home folder masked (#8).
 - CI on Windows (lint, type check, tests) and a secret scan on every pull request (#4).
 
-[Unreleased]: https://github.com/derekburnz/fairshuffle/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/derekburnz/fairshuffle/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.2.0
 [1.1.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.1.0
 [1.0.1]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.0.1
 [1.0.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.0.0
