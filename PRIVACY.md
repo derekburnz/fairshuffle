@@ -11,11 +11,11 @@ Everything goes over HTTPS to `accounts.spotify.com` (signing in) and `api.spoti
 | `playlist-read-private`, `playlist-read-collaborative` | List your playlists and read their songs |
 | `playlist-modify-private`, `playlist-modify-public` | Write the shuffled order back, and Undo |
 | `user-read-private` | Show "Signed in as" with your Spotify name |
-| `user-read-playback-state`, `user-modify-playback-state` | True Shuffle: see what is playing and play the fair order in your Spotify app |
+| `user-read-playback-state`, `user-modify-playback-state` | True Shuffle, Now playing and Play: see what is playing and on which device, and play a playlist or the fair order in your Spotify app |
 
 FairShuffle only changes the order of a playlist you pick and press Shuffle or Undo on. True Shuffle never changes a playlist and adds nothing to your library.
 
-"Open in Spotify" opens `spotify:playlist:<id>` in the Spotify app, or `https://open.spotify.com/playlist/<id>` in your browser. The setup window opens the Spotify Developer Dashboard and FairShuffle's setup guide on GitHub only when you press their buttons.
+"Open in Spotify" opens `spotify:playlist:<id>` in the Spotify app, or `https://open.spotify.com/playlist/<id>` in your browser. The Play button starts the Spotify app already on your PC when it isn't running, and hides its window from the taskbar. To know whether it is running, it looks for `Spotify.exe` in Windows' list of running programs. The setup window opens the Spotify Developer Dashboard and FairShuffle's setup guide on GitHub only when you press their buttons.
 
 ## What FairShuffle asks GitHub
 

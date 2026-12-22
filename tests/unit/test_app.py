@@ -15,6 +15,7 @@ from fairshuffle import __version__, app
 from fairshuffle.storage.logging_setup import HOME_MASK
 from fairshuffle.ui.account import AccountController
 from fairshuffle.ui.now_playing import NowPlayingController
+from fairshuffle.ui.play import PlayController
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import ShuffleController
 from fairshuffle.ui.theme import ThemeController
@@ -40,6 +41,7 @@ def tray_that_quits_once_running(
     updates: UpdateController | None = None,
     now_playing: NowPlayingController | None = None,
     theme: ThemeController | None = None,
+    play: PlayController | None = None,
 ) -> TrayIcon:
     tray = TrayIcon(
         quit_app=quit_app,
@@ -50,6 +52,7 @@ def tray_that_quits_once_running(
         updates=updates,
         now_playing=now_playing,
         theme=theme,
+        play=play,
     )
     # Picks Quit from the menu as soon as the event loop is running.
     QTimer.singleShot(0, tray.quit_action.trigger)
@@ -80,6 +83,7 @@ def test_run_shows_the_tray_icon_and_exits_with_code_zero_on_quit(
     checks: list[UpdateController | None] = []
     panels: list[NowPlayingController | None] = []
     themes: list[ThemeController | None] = []
+    plays: list[PlayController | None] = []
 
     def record_tray(
         quit_app: Callable[[], None],
@@ -90,8 +94,10 @@ def test_run_shows_the_tray_icon_and_exits_with_code_zero_on_quit(
         updates: UpdateController | None = None,
         now_playing: NowPlayingController | None = None,
         theme: ThemeController | None = None,
+        play: PlayController | None = None,
     ) -> TrayIcon:
         themes.append(theme)
+        plays.append(play)
         checks.append(updates)
         panels.append(now_playing)
         accounts.append(account)
@@ -100,7 +106,15 @@ def test_run_shows_the_tray_icon_and_exits_with_code_zero_on_quit(
         toggles.append(true_shuffle)
         created.append(
             tray_that_quits_once_running(
-                quit_app, account, playlists, shuffles, true_shuffle, updates, now_playing, theme
+                quit_app,
+                account,
+                playlists,
+                shuffles,
+                true_shuffle,
+                updates,
+                now_playing,
+                theme,
+                play,
             )
         )
         return created[-1]
@@ -113,6 +127,7 @@ def test_run_shows_the_tray_icon_and_exits_with_code_zero_on_quit(
     assert isinstance(accounts[0], AccountController)  # the menu has the account items
     assert isinstance(toggles[0], TrueShuffleController)  # and the True Shuffle tick box
     assert isinstance(themes[0], ThemeController)  # and the light and dark switch
+    assert isinstance(plays[0], PlayController)  # and Play on each playlist
     assert isinstance(lists[0], PlaylistController)  # and the playlist picker
     assert isinstance(runs[0], ShuffleController)  # with its Shuffle and Undo buttons
     assert isinstance(checks[0], UpdateController)  # and Check for updates (V1-4)

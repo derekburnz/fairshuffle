@@ -39,6 +39,7 @@ from fairshuffle.ui import playlists as playlists_module  # noqa: E402
 from fairshuffle.ui.account import AccountState, AccountStatus  # noqa: E402
 from fairshuffle.ui.covers import CoverLoader  # noqa: E402
 from fairshuffle.ui.picker import PlaylistPicker  # noqa: E402
+from fairshuffle.ui.play import PlayController  # noqa: E402
 from fairshuffle.ui.playlists import PlaylistController  # noqa: E402
 from fairshuffle.ui.settings_window import SettingsWindow  # noqa: E402
 from fairshuffle.ui.setup_window import SetupWindow  # noqa: E402
@@ -215,6 +216,7 @@ def main() -> int:
         covers=covers,
         true_shuffle=true_shuffle,
         theme=theme,
+        play=PlayController(account, true_shuffle, runner=run_now),  # type: ignore[arg-type]
         check_for_updates=lambda: None,  # shows the button; it asks nobody
     )
     picker.open_in_spotify = lambda: None  # type: ignore[method-assign]

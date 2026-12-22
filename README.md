@@ -60,6 +60,12 @@ Open the playlist in Spotify (the picker's **Open in Spotify** button opens whic
 
 Pick the playlist and press **Undo** to put back the order from before its last shuffle. Undo is greyed out for a playlist FairShuffle has no backup of. If songs were added since the shuffle, or the playlist has local files, a fast Undo asks before removing them and offers keep-order mode instead, and if a shuffle stops partway (a lost connection, the PC going to sleep or the playlist being edited somewhere else), FairShuffle stops, checks the playlist and offers Undo straight away. Nothing is ever lost on the way: a partly shuffled playlist still holds every song.
 
+### Play a playlist without opening Spotify
+
+Press the round **Play** button beside a playlist in the picker, or select it and press Enter. The sound comes from the Spotify app, so if Spotify isn't running FairShuffle starts it in the background, with its window kept off the taskbar; that takes a few seconds. If Spotify is already playing on another device, such as your phone, the playlist plays there.
+
+With **True Shuffle** off, the playlist plays from track 1 with Spotify's shuffle off, so a playlist you shuffled plays exactly as written. With it on, the playlist plays in a fresh fair random order from the very first song. To see Spotify's window again, press **Open in Spotify**. Play needs Spotify Premium.
+
 ### Now playing
 
 The picker's right side shows what Spotify is playing: the cover, title, artist and time, with **Previous**, **Play** or **Pause** and **Next** buttons and the songs up next. It follows whatever Spotify plays on any of your devices, True Shuffle included. ![The picker with the now playing panel: Midnight Avenue by Nova Reyes, 1:24 of 3:41, and five songs up next](docs/screenshots/now-playing.png)
@@ -98,6 +104,7 @@ Pick **Check for updates** in the tray menu, or press it in the picker's button 
 - **The sign-in page complains about the client**: the Client ID is wrong; enter it again with **Change Spotify app** in Settings.
 - **True Shuffle says "Open the Spotify app…"**: Spotify only takes commands for a device that is active, so open Spotify and press play first.
 - **True Shuffle says it takes over when you play one of your playlists**: it works on playlists you made or collaborate on, not on albums, Liked Songs, podcasts or other people's playlists. It stays on and takes over at your next playlist.
+- **Play says Spotify started but didn't connect**: open Spotify from the taskbar and check that you are signed in there with the same account, then press Play again.
 - **True Shuffle says Premium is needed**: playback control is a Premium feature of Spotify's Web API, for every user.
 - **Windows blocks FairShuffle**: it isn't code signed yet (D16), so SmartScreen asks first (**More info**, **Run anyway**). Smart App Control can block unsigned apps outright; building it yourself (see [Building FairShuffle.exe](#building-fairshuffleexe)) works then.
 - **Anything else**: the log is in `%LOCALAPPDATA%\FairShuffle\logs\fairshuffle.log`. Tokens, codes and your home folder are masked before anything is written there.
