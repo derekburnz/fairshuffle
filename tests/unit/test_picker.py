@@ -7,7 +7,7 @@ from collections.abc import Iterator, Sequence
 import pytest
 from fakes.ui_fakes import FakeAccount, HeldJobs, playlist
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QFontMetrics, QImage, QPainter
+from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QImage, QPainter, QPalette
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem
 from pytestqt.qtbot import QtBot
 
@@ -26,6 +26,7 @@ from fairshuffle.ui.picker import (
     count_text,
     list_summary,
     no_match,
+    row_text_colour,
 )
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import ShuffleController
@@ -384,6 +385,60 @@ def test_a_selected_row_is_drawn_without_a_widget_too(
     painter = QPainter(image)
     PlaylistRowDelegate().paint(painter, option, index)  # no widget, no count: must not fail
     painter.end()
+
+
+@pytest.mark.parametrize(
+    ("selected", "scheme", "expected"),
+    [
+        (False, Qt.ColorScheme.Light, "black"),
+        (True, Qt.ColorScheme.Light, "black"),
+        (True, Qt.ColorScheme.Dark, "black"),
+        (False, Qt.ColorScheme.Unknown, "black"),
+        (True, Qt.ColorScheme.Unknown, "white"),  # high contrast fills the row
+    ],
+)
+def test_a_selected_row_keeps_text_you_can_read(
+    selected: bool, scheme: Qt.ColorScheme, expected: str
+) -> None:
+    palette = QPalette()
+    palette.setColor(QPalette.ColorRole.Text, QColor("black"))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("white"))
+    assert row_text_colour(palette, selected, scheme) == QColor(expected)
+
+
+def test_the_selected_row_is_drawn_in_the_normal_text_colour_in_light_mode(
+    picker: PlaylistPicker,
+    jobs: HeldJobs,
+    lists: PlaylistController,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#239: the first playlist is selected as the list loads, and its text was white on white."""
+
+    class LightMode:
+        def colorScheme(self) -> Qt.ColorScheme:
+            return Qt.ColorScheme.Light
+
+    load(jobs, monkeypatch, lists, [playlist(1, "Gym Mix", 73)])
+    pens: list[str] = []
+    real_draw = QPainter.drawText
+
+    def record(painter: QPainter, *args: object) -> None:
+        pens.append(painter.pen().color().name())
+        real_draw(painter, *args)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(QPainter, "drawText", record)
+    monkeypatch.setattr(QGuiApplication, "styleHints", LightMode)
+    option = QStyleOptionViewItem()
+    option.rect.setRect(0, 0, 300, ROW_HEIGHT)
+    option.palette.setColor(QPalette.ColorRole.Text, QColor("#111111"))
+    option.palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    option.state |= option.state.State_Selected  # type: ignore[attr-defined]
+    image = QImage(300, ROW_HEIGHT, QImage.Format.Format_ARGB32)
+    painter = QPainter(image)
+    PlaylistRowDelegate().paint(painter, option, picker.list.model().index(0, 0))
+    painter.end()
+
+    assert pens == ["#111111", "#111111"]
 
 
 def test_the_window_can_be_grabbed(picker: PlaylistPicker) -> None:
