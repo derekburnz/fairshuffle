@@ -14,6 +14,7 @@ from fairshuffle.storage import settings
 from fairshuffle.ui.updates import (
     BUSY_NOTE,
     DAY_SECONDS,
+    FAILED_GAP_SECONDS,
     INSTALL_NOTE,
     OPEN_GAP_SECONDS,
     PORTABLE_NOTE,
@@ -359,17 +360,36 @@ def test_the_settings_box_turns_the_check_on_opening_off(qapp: QApplication) -> 
     assert harness.controller.status.stage is Stage.IDLE
 
 
-def test_a_failed_check_on_opening_is_tried_again_at_the_next_one(
+def test_a_failed_check_on_opening_is_tried_again_minutes_later(
     qapp: QApplication, qtbot: QtBot
 ) -> None:
-    harness, _clock, found = quiet_harness(UpdateCheckFailed("offline"))
+    harness, clock, found = quiet_harness(UpdateCheckFailed("offline"))
     harness.controller.check_on_open()
     qtbot.waitUntil(lambda: answered(harness))
 
     harness.result = NEWER
     harness.controller.check_on_open()
+    assert answered(harness)  # too soon: opening it over and over never floods GitHub
+    clock.now += FAILED_GAP_SECONDS
+    harness.controller.check_on_open()
 
     qtbot.waitUntil(lambda: found == ["1.2.0"])
+
+
+def test_a_failed_quiet_check_keeps_update_now_in_an_open_window(
+    qapp: QApplication, qtbot: QtBot
+) -> None:
+    harness, clock, _found = quiet_harness()
+    window = open_window(qtbot, harness)
+    harness.result = UpdateCheckFailed("offline")
+    clock.now += OPEN_GAP_SECONDS
+
+    harness.controller.check_on_open()
+    assert harness.controller.status.stage is Stage.CHECKING
+    qtbot.waitUntil(lambda: answered(harness))
+
+    assert window.update_button.isVisible()
+    assert "offline" not in window.note.text()
 
 
 def test_the_banner_shows_a_newer_release_until_a_check_says_otherwise(

@@ -73,6 +73,7 @@ DAY_SECONDS = 24 * 60 * 60
 FIRST_CHECK_MS = 60_000  # a minute after start, once the sign-in check is done
 RECHECK_MS = 60 * 60 * 1000  # then hourly, to see whether a day has passed
 OPEN_GAP_SECONDS = 60 * 60  # opening the picker again sooner than this trusts the last answer
+FAILED_GAP_SECONDS = 5 * 60  # and after a failed check it waits this long before asking again
 
 log = logging.getLogger(__name__)
 
@@ -149,7 +150,8 @@ class UpdateController(QObject):
         self._clock = clock
         self._quiet = False
         self._announced: set[str] = set()
-        self._answered_at: float | None = None  # the last answer in this run, asked for or quiet
+        self._asked_at: float | None = None  # when the last check in this run ended, and
+        self._open_gap = OPEN_GAP_SECONDS  # how long opening the picker waits before another
         self.available: CheckResult | None = None  # the newer release found, until a check says no
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.auto_check)
@@ -191,8 +193,8 @@ class UpdateController(QObject):
         ignores the once a day rule, so a release published since the last check still shows."""
         if not settings.load().check_for_updates:
             return
-        last = self._answered_at
-        if last is not None and 0 <= self._clock() - last < OPEN_GAP_SECONDS:
+        last = self._asked_at
+        if last is not None and 0 <= self._clock() - last < self._open_gap:
             return
         if self.status.stage in (Stage.CHECKING, Stage.DOWNLOADING, Stage.INSTALLING):
             return
@@ -265,11 +267,17 @@ class UpdateController(QObject):
 
     def _on_checked(self, outcome: object) -> None:
         quiet, self._quiet = self._quiet, False
+        self._asked_at = self._clock()
         if not isinstance(outcome, CheckResult):
-            self._set(UpdateStatus(Stage.ANSWERED, error=str(outcome)))
+            self._open_gap = FAILED_GAP_SECONDS
+            if quiet and self.available is not None:
+                # Nobody asked, so an open window keeps offering the release already found.
+                self._set(UpdateStatus(Stage.ANSWERED, result=self.available))
+            else:
+                self._set(UpdateStatus(Stage.ANSWERED, error=str(outcome)))
             return  # a quiet check tries again within the hour; the log says why
-        self._answered_at = self._clock()
-        settings.save(settings.changed(last_update_check=int(self._answered_at)))
+        self._open_gap = OPEN_GAP_SECONDS
+        settings.save(settings.changed(last_update_check=int(self._asked_at)))
         self.available = outcome if outcome.newer and outcome.latest is not None else None
         latest = outcome.latest
         if outcome.newer and latest is not None:
