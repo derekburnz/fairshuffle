@@ -4,6 +4,10 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-22
+
+A volume slider in the now playing panel.
+
 ### Added
 
 - A volume slider in the now playing panel, under **Previous**, **Play** or **Pause** and **Next**. It sets Spotify's volume on the device that is playing, not the Windows volume, and a click on its track goes straight to that volume. The speaker beside it is crossed out at 0. Some devices, such as phones, keep their own volume: the slider is greyed for those. Needs Spotify Premium, like the buttons (V1-25).
@@ -199,7 +203,9 @@ Creation (M1).
 - Rotating logs with tokens, codes, secrets and the home folder masked (#8).
 - CI on Windows (lint, type check, tests) and a secret scan on every pull request (#4).
 
-[Unreleased]: https://github.com/derekburnz/fairshuffle/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/derekburnz/fairshuffle/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.4.0
+[1.3.1]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.3.1
 [1.3.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.3.0
 [1.2.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.2.0
 [1.1.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.1.0
