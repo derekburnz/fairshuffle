@@ -132,7 +132,10 @@ COVER_SIZE = 40  # pixels: the cover drawn at the start of each row (V1-2, V1-3)
 COVER_RADIUS = 4  # Spotify's design rules: round cover corners 4 pixels on small screens
 LOGO_WIDTH = 70  # the smallest the Spotify logo may be drawn (spotify_logo.MIN_WIDTH)
 LOGO_TIP = "Covers and playlists from Spotify. Click to open the selected playlist in Spotify."
+CHECK_FOR_UPDATES = "Chec&k for updates"
 UPDATES_TIP = "See whether a newer FairShuffle is out, and install it from here."
+GET_UPDATE = "&Get update"  # what the same button says while a newer one is out (V1-16)
+GET_UPDATE_TIP = "A newer FairShuffle is out. See what's new and install it."
 NOW_PLAYING_TIP = "Show or hide what Spotify is playing, with pause, skip and the songs up next."
 PANEL_GAP = 1  # the line between the list and the now playing panel
 
@@ -495,6 +498,13 @@ class PlaylistPicker(QWidget):
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
+        # Opens the updates window, the same as the tray menu item (V1-13). It reads Get update,
+        # outlined in the accent colour, while a newer FairShuffle is out (V1-16).
+        self.updates_button: QPushButton | None = None
+        if check_for_updates is not None:
+            self.updates_button = QPushButton()
+            self.updates_button.clicked.connect(check_for_updates)
+            buttons.addWidget(self.updates_button)
         buttons.addStretch()
         buttons.addWidget(self.open_button)
         buttons.addWidget(self.undo_button)
@@ -524,7 +534,7 @@ class PlaylistPicker(QWidget):
         self._updates = updates
         self.update_banner: UpdateBanner | None = None
         if updates is not None and check_for_updates is not None:
-            self.update_banner = UpdateBanner(updates, check_for_updates, self)
+            self.update_banner = UpdateBanner(updates, self)
             layout.addWidget(self.update_banner)
         if self.true_shuffle is not None:
             layout.addWidget(self.true_shuffle)
@@ -537,24 +547,14 @@ class PlaylistPicker(QWidget):
         layout.addLayout(status_row)
         layout.addWidget(self.progress_bar)
         layout.addLayout(buttons)
-        # The version and a Check for updates link at the foot of the window, the same as the
-        # tray menu item (V1-13), so an update is easy to find and to confirm afterwards.
+        # The version at the foot of the window, so an update is easy to confirm afterwards (V1-13).
         self.version_label = QLabel(f"FairShuffle {__version__}")
         self.version_label.setTextFormat(Qt.TextFormat.PlainText)
         self.version_label.setEnabled(False)  # drawn dimmer, as secondary text
-        self.updates_button: QPushButton | None = None
-        footer = QHBoxLayout()
-        footer.addWidget(self.version_label)
-        footer.addStretch()
-        if check_for_updates is not None:
-            self.updates_button = QPushButton("Chec&k for updates")
-            self.updates_button.setFlat(True)
-            self.updates_button.setStyleSheet("QPushButton { color: palette(link); }")
-            self.updates_button.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.updates_button.setToolTip(UPDATES_TIP)
-            self.updates_button.clicked.connect(check_for_updates)
-            footer.addWidget(self.updates_button)
-        layout.addLayout(footer)
+        layout.addWidget(self.version_label)
+        if updates is not None:
+            updates.status_changed.connect(self._show_updates_button)
+        self._show_updates_button()
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -743,6 +743,7 @@ class PlaylistPicker(QWidget):
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
             self._draw_logo()
             self._style_shuffle_button()
+            self._show_updates_button()
 
     def open_in_spotify(self) -> None:
         """Open the selected playlist in Spotify, shuffled or not (V1-8)."""
@@ -755,6 +756,24 @@ class PlaylistPicker(QWidget):
         self.raise_()
         self.activateWindow()
 
+    def _show_updates_button(self, _status: object = None) -> None:
+        """Check for updates, or Get update while a newer FairShuffle is out (V1-16)."""
+        button = self.updates_button
+        if button is None:
+            return
+        found = self._updates is not None and self._updates.available is not None
+        button.setText(GET_UPDATE if found else CHECK_FOR_UPDATES)
+        button.setToolTip(GET_UPDATE_TIP if found else UPDATES_TIP)
+        button.setAccessibleDescription(button.toolTip())
+        accent = self.palette().color(QPalette.ColorRole.Accent).name()
+        button.setStyleSheet(
+            f"QPushButton {{ border: 2px solid {accent}; border-radius: 4px; padding: 4px 12px; }}"
+            f"QPushButton:hover {{ background: palette(midlight); }}"
+            "QPushButton:focus { border-color: palette(text); }"
+            if found
+            else ""
+        )
+
     def _update_buttons(self) -> None:
         running = self._shuffles.running is not None
         signed_in = self._account.status.state is AccountState.SIGNED_IN
@@ -762,7 +781,13 @@ class PlaylistPicker(QWidget):
         ready = playlist is not None and not running
         self.shuffle_button.setEnabled(ready)
         self.undo_button.setEnabled(ready and self._shuffles.has_backup(playlist.id))  # type: ignore[union-attr]
+        # Cancel takes the updates button's place mid-run, when an update can't start anyway
+        # (V1-16). One goes before the other comes, so the row never widens the window.
+        if self.updates_button is not None and running:
+            self.updates_button.setVisible(False)
         self.cancel_button.setVisible(running)
+        if self.updates_button is not None and not running:
+            self.updates_button.setVisible(True)
         # Any playlist opens in Spotify, but not mid-run, when its order is half written.
         self.open_button.setEnabled(ready)
         loading = self._playlists.status.state is PlaylistsState.LOADING

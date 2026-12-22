@@ -6,7 +6,8 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ### Changed
 
-- FairShuffle looks for a newer version every time you open it, not only once a day, and while one is out a banner at the top of the picker says so with a **Get update** button. Before, an update published after that day's check stayed unseen until the next one, and then showed only as a brief notification. The Settings box is now called **Check for updates automatically** (V1-15).
+- FairShuffle looks for a newer version every time you open it, not only once a day, and while one is out a banner at the top of the picker says so. Before, an update published after that day's check stayed unseen until the next one, and then showed only as a brief notification. The Settings box is now called **Check for updates automatically** (V1-15).
+- **Check for updates** in the picker is now a button in the row with **Open in Spotify**, **Undo** and **Shuffle**, and turns into **Get update** while a newer version is out. **Cancel** takes its place while a shuffle runs (V1-16).
 
 ## [1.2.0] - 2026-12-20
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
-from fakes.ui_fakes import FakeAccount, HeldJobs
+from fakes.ui_fakes import FakeAccount, HeldJobs, playlist
 from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
@@ -15,7 +15,7 @@ from fairshuffle.storage import settings
 from fairshuffle.ui.now_playing import PANEL_WIDTH, NowPlayingController
 from fairshuffle.ui.picker import PANEL_GAP, WINDOW_SIZE, PlaylistPicker
 from fairshuffle.ui.playlists import PlaylistController
-from fairshuffle.ui.shuffle import ShuffleController
+from fairshuffle.ui.shuffle import Action, Progress, ShuffleController
 from fairshuffle.ui.updates import UpdateController
 from fairshuffle.update.release import CheckResult, Release
 
@@ -118,7 +118,7 @@ def test_signed_out_the_panel_asks_for_a_sign_in(picker: PlaylistPicker) -> None
     assert "Sign in" in picker.now_playing.message.text()
 
 
-def test_the_foot_shows_the_version_and_checks_for_updates(
+def test_the_foot_shows_the_version_and_the_button_row_checks_for_updates(
     qtbot: QtBot, account: FakeAccount
 ) -> None:
     checked: list[bool] = []
@@ -146,7 +146,7 @@ def test_without_updates_there_is_only_the_version(qtbot: QtBot, account: FakeAc
     assert window.version_label.text() == f"FairShuffle {__version__}"
 
 
-def test_opening_the_picker_looks_for_an_update_and_the_banner_opens_it(
+def test_opening_the_picker_looks_for_an_update_and_the_button_gets_it(
     qtbot: QtBot, account: FakeAccount
 ) -> None:
     new = Release("9.9.9", "https://github.com/x", "https://github.com/x.exe", 1, None, None)
@@ -161,12 +161,47 @@ def test_opening_the_picker_looks_for_an_update_and_the_banner_opens_it(
     )
     qtbot.addWidget(window)
     banner = window.update_banner
+    button = window.updates_button
     assert banner is not None and banner.isHidden()
+    assert button is not None and button.text() == "Chec&k for updates"
 
     window.open()
 
     qtbot.waitUntil(banner.isVisible)
     assert banner.y() < window.heading.y()  # above the playlists
-    banner.button.click()
+    assert button.text() == "&Get update"  # the same button, in the row with Shuffle (V1-16)
+    middle, neighbour = button.geometry().center().y(), window.open_button.geometry().center().y()
+    assert abs(middle - neighbour) <= 1
+    button.click()
     assert opened == [True]
+    window.hide()
+
+
+def test_cancel_takes_the_updates_buttons_place_while_a_shuffle_runs(
+    qtbot: QtBot, account: FakeAccount
+) -> None:
+    shuffles = ShuffleController(account, runner=HeldJobs())  # type: ignore[arg-type]
+    window = PlaylistPicker(
+        account,  # type: ignore[arg-type]
+        PlaylistController(account, runner=HeldJobs()),  # type: ignore[arg-type]
+        shuffles,
+        check_for_updates=lambda: None,
+    )
+    qtbot.addWidget(window)
+    window.show()
+    button = window.updates_button
+    assert button is not None and button.isVisible()
+    width = window.width()
+
+    shuffles._running = Progress(Action.SHUFFLE, playlist(1))
+    window.show_running(shuffles.running)
+    qtbot.wait(10)
+    assert window.cancel_button.isVisible() and not button.isVisible()
+    assert window.width() == width  # the row never widens the window mid-run
+
+    shuffles._running = None
+    window.show_running(None)
+    qtbot.wait(10)
+    assert button.isVisible() and not window.cancel_button.isVisible()
+    assert window.width() == width
     window.hide()

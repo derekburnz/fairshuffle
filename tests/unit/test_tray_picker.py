@@ -358,7 +358,8 @@ def test_with_the_picker_on_screen_the_banner_replaces_the_update_notice(
     assert icon.picker is not None and icon.picker.update_banner is not None
     qtbot.waitUntil(icon.picker.update_banner.isVisible)
     assert shown == []
-    icon.picker.update_banner.button.click()
+    assert icon.picker.updates_button is not None
+    icon.picker.updates_button.click()
     assert icon.update_window is not None and icon.update_window.isVisible()
     assert updates.status.stage is Stage.ANSWERED  # the answer it has, not a second request
     icon.update_window.hide()

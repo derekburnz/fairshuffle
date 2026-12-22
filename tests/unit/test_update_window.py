@@ -396,10 +396,9 @@ def test_the_banner_shows_a_newer_release_until_a_check_says_otherwise(
     qapp: QApplication, qtbot: QtBot
 ) -> None:
     harness, _clock, _found = quiet_harness()
-    opened: list[bool] = []
     window = QWidget()
     qtbot.addWidget(window)
-    banner = UpdateBanner(harness.controller, lambda: opened.append(True), window)
+    banner = UpdateBanner(harness.controller, window)
     assert banner.isHidden()
 
     harness.controller.check()
@@ -407,8 +406,6 @@ def test_the_banner_shows_a_newer_release_until_a_check_says_otherwise(
     qtbot.waitUntil(lambda: answered(harness))
     assert not banner.isHidden()
     assert banner.label.text() == "FairShuffle 1.2.0 is available. You have 1.0.1."
-    banner.button.click()
-    assert opened == [True]
 
     harness.result = UpdateCheckFailed("offline")
     harness.controller.check()

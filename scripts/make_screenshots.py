@@ -212,6 +212,7 @@ def main() -> int:
         shuffles,
         covers=covers,
         true_shuffle=true_shuffle,
+        check_for_updates=lambda: None,  # shows the button; it asks nobody
     )
     picker.open_in_spotify = lambda: None  # type: ignore[method-assign]
     lists.refresh()
