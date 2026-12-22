@@ -133,6 +133,24 @@ def test_a_window_number_spotify_no_longer_owns_is_left_alone(
     assert shown == [(12, desktop.SW_SHOWMINNOACTIVE)]
 
 
+def test_a_window_skipped_while_open_can_still_be_brought_back_later(
+    shown: list[tuple[int, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = DesktopApp()
+    app.bring_back()  # nothing was hidden yet
+    assert shown == []
+    app.tuck_away()
+    shown.clear()
+    monkeypatch.setattr(desktop, "_windows", lambda _found, **_only: [])  # the user opened them
+    app.bring_back()
+    assert shown == []
+
+    monkeypatch.setattr(desktop, "_windows", lambda _found, **_only: [11, 12])
+    app.bring_back()
+
+    assert sorted(shown) == [(11, desktop.SW_SHOWMINNOACTIVE), (12, desktop.SW_SHOWMINNOACTIVE)]
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="what happens off Windows")
 def test_off_windows_there_is_never_an_app_or_a_window() -> None:
     assert not DesktopApp().running()

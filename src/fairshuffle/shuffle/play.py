@@ -82,17 +82,17 @@ def play_playlist(
     """Play the playlist now: in a fair random order when fair, else as it is written. Raises a
     SpotifyError with a message for the user when it can't. sleep may raise PlayCancelled to stop
     early."""
-    dealt = true_shuffle.deal_fresh(client, playlist_id, previous=previous) if fair else None
-    here = app.running()
-    device = _active_device(client, here)
-    started = device is None and not here
-    waits: Sequence[float] = true_shuffle.CHECK_WAITS
-    if started:
-        app.start()
-        sleep = _tucking(app, sleep)
-        waits = FRESH_START_WAITS
     played = False
     try:
+        dealt = true_shuffle.deal_fresh(client, playlist_id, previous=previous) if fair else None
+        here = app.running()
+        device = _active_device(client, here)
+        started = device is None and not here
+        waits: Sequence[float] = true_shuffle.CHECK_WAITS
+        if started:
+            app.start()
+            sleep = _tucking(app, sleep)
+            waits = FRESH_START_WAITS
         if device is None:
             device = (
                 _wait_for_device(client, sleep, CONNECT_SECONDS, NOT_CONNECTED)

@@ -128,7 +128,8 @@ class DesktopApp:
         if not waiting:
             return
         # Windows reuses window numbers, so only those that are still Spotify's are touched, and
-        # only while hidden: one the user has opened meanwhile isn't minimized under them.
+        # only while hidden: one the user has opened meanwhile isn't minimized under them. Those
+        # not brought back now stay on the list, so a later call can still reach them.
         hidden = waiting.intersection(_windows(_processes(EXE), hidden_only=True))
         for window in hidden:
             _show(window, SW_SHOWMINNOACTIVE)

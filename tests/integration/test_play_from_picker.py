@@ -190,7 +190,7 @@ def test_a_playlist_that_cant_be_played_starts_nothing(
     with pytest.raises(true_shuffle.NothingToPlay, match="no songs yet"):
         press(client, app, fair=True)
 
-    assert app.log == []
+    assert app.log == ["bring back"]  # never started; shows only what an earlier Play hid
 
 
 # Spotify open already: its window is left alone
