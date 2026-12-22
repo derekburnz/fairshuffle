@@ -412,6 +412,21 @@ def test_picking_the_next_queued_song_in_the_playlist_keeps_it_queued(
     assert app.queue == queued_now()  # and nothing went in twice
 
 
+def test_picking_the_last_queued_song_in_the_playlist_keeps_the_queue(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    picked = queued_now()[-1]
+    app.position = SONGS.index(picked)  # the playlist started again on the last of ours
+
+    seen = true_shuffle.look(player.playback_state(client), session)
+    session = true_shuffle.adopt(session, seen.song)
+    session = true_shuffle.top_up(client, session, check_queue=True)
+
+    assert session.queued == tuple(queued_now())  # Spotify still holds all ten
+    assert app.queue == queued_now()  # and nothing went in twice
+
+
 def test_a_song_taken_out_of_spotifys_queue_never_makes_it_queue_more_and_more(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:

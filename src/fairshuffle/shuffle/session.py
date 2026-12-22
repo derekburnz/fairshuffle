@@ -361,7 +361,8 @@ def _still_queued(client: SpotifyClient, session: Session) -> tuple[tuple[str, .
       ours looks the same, so top_up() trusts this only once until one of its new songs comes
       on: a mistake then costs 10 songs too many, once, and they still play in a fair order;
     - the song on is one of ours, the next of ours is listed and no copy of the song on comes
-      before it: it came through the queue, so it and any of ours before it (skipped) are done;
+      before it: it came through the queue, so it and any of ours before it (skipped) are done.
+      For the last of ours, no copy of it listed says the same;
     - anything less clear keeps every song (one the user picked in the playlist leaves its
       queued copy). A song forgotten while still queued would be replaced by one more that
       can't come out again; one kept too many only leaves the queue a song short for a while.
@@ -380,10 +381,10 @@ def _still_queued(client: SpotifyClient, session: Session) -> tuple[tuple[str, .
     if song not in queued:
         return queued, False
     later = queued[queued.index(song) + 1 :]
-    if not later:
-        return (), False
-    following = uris.index(later[0]) if later[0] in uris else None
     copy = uris.index(song) if song in uris else None
+    if not later:  # the last of ours: only a queued copy of it says it was picked
+        return (queued if copy is not None else ()), False
+    following = uris.index(later[0]) if later[0] in uris else None
     if following is not None and (copy is None or copy > following):
         return later, False
     return queued, False
