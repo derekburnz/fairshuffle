@@ -169,6 +169,18 @@ def test_the_installer_starts_silently_and_relaunches(tmp_path: Path) -> None:
     assert kwargs["close_fds"] is True
 
 
+def test_smart_app_control_is_named(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    def blocked(*_args: Any, **_kwargs: Any) -> None:
+        error = OSError(f"{tmp_path} An Application Control policy has blocked this file")
+        error.winerror = 4551  # type: ignore[attr-defined]  # set by Windows on a real block
+        raise error
+
+    with pytest.raises(UpdateFailed, match="Smart App Control"):
+        start_installer(tmp_path / NAME, popen=blocked)
+    assert "WinError 4551" in caplog.text
+    assert str(tmp_path) not in caplog.text
+
+
 def test_a_blocked_installer_becomes_a_message(tmp_path: Path) -> None:
     def blocked(*_args: Any, **_kwargs: Any) -> None:
         raise PermissionError("An Application Control policy has blocked this file")
