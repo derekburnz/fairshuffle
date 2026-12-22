@@ -272,7 +272,11 @@ def run() -> int:
     if not quiet:
         tray.open_picker_when_signed_in()
     StartWithWindows().refresh_entry()  # an entry saved by 1.1 or older gains --background
-    updates.start_daily_checks()  # quiet, and only when Settings leaves it on (V1-4)
+    # Quiet, and only when Settings leaves them on: now if the user opened FairShuffle (V1-15),
+    # then once a day (V1-4).
+    if not quiet:
+        updates.check_on_open()
+    updates.start_daily_checks()
     account.start()  # resumes a saved sign-in without the browser
     exit_code = app.exec()
     log.info("FairShuffle quit with exit code %d", exit_code)

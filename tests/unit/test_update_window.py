@@ -7,16 +7,19 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 from pytestqt.qtbot import QtBot
 
 from fairshuffle.storage import settings
 from fairshuffle.ui.updates import (
     BUSY_NOTE,
     DAY_SECONDS,
+    FAILED_GAP_SECONDS,
     INSTALL_NOTE,
+    OPEN_GAP_SECONDS,
     PORTABLE_NOTE,
     Stage,
+    UpdateBanner,
     UpdateController,
     UpdateWindow,
 )
@@ -315,3 +318,105 @@ def test_the_window_opened_from_the_notice_keeps_the_answer(
 
     assert answered(harness)  # no second request
     assert window.update_button.isVisible()
+
+
+def test_opening_checks_even_when_the_daily_check_already_ran(
+    qapp: QApplication, qtbot: QtBot
+) -> None:
+    """V1-15: 1.2.0 came out hours after 1.1.0's daily check, so opening 1.1.0 said nothing."""
+    harness, clock, found = quiet_harness()
+    settings.save(settings.changed(last_update_check=int(clock.now) - 600))
+    harness.controller.auto_check()
+    assert harness.controller.status.stage is Stage.IDLE  # the once a day rule holds it back
+
+    harness.controller.check_on_open()
+
+    qtbot.waitUntil(lambda: found == ["1.2.0"])
+    assert harness.controller.available == NEWER
+
+
+def test_opening_again_within_the_hour_trusts_the_last_answer(
+    qapp: QApplication, qtbot: QtBot
+) -> None:
+    harness, clock, _found = quiet_harness()
+    harness.controller.check_on_open()
+    qtbot.waitUntil(lambda: answered(harness))
+
+    clock.now += OPEN_GAP_SECONDS - 1
+    harness.controller.check_on_open()
+    assert answered(harness)
+
+    clock.now += 2
+    harness.controller.check_on_open()
+    assert harness.controller.status.stage is Stage.CHECKING
+    harness.controller.check_on_open()  # one at a time
+    qtbot.waitUntil(lambda: answered(harness))
+
+
+def test_the_settings_box_turns_the_check_on_opening_off(qapp: QApplication) -> None:
+    harness, _clock, _found = quiet_harness()
+    harness.controller.set_auto_check(False)
+    harness.controller.check_on_open()
+    assert harness.controller.status.stage is Stage.IDLE
+
+
+def test_a_failed_check_on_opening_is_tried_again_minutes_later(
+    qapp: QApplication, qtbot: QtBot
+) -> None:
+    harness, clock, found = quiet_harness(UpdateCheckFailed("offline"))
+    harness.controller.check_on_open()
+    qtbot.waitUntil(lambda: answered(harness))
+
+    harness.result = NEWER
+    harness.controller.check_on_open()
+    assert answered(harness)  # too soon: opening it over and over never floods GitHub
+    clock.now += FAILED_GAP_SECONDS
+    harness.controller.check_on_open()
+
+    qtbot.waitUntil(lambda: found == ["1.2.0"])
+
+
+def test_a_failed_quiet_check_keeps_update_now_in_an_open_window(
+    qapp: QApplication, qtbot: QtBot
+) -> None:
+    harness, clock, _found = quiet_harness()
+    window = open_window(qtbot, harness)
+    harness.result = UpdateCheckFailed("offline")
+    clock.now += OPEN_GAP_SECONDS
+
+    harness.controller.check_on_open()
+    assert harness.controller.status.stage is Stage.CHECKING
+    qtbot.waitUntil(lambda: answered(harness))
+
+    assert window.update_button.isVisible()
+    assert "offline" not in window.note.text()
+
+
+def test_the_banner_shows_a_newer_release_until_a_check_says_otherwise(
+    qapp: QApplication, qtbot: QtBot
+) -> None:
+    harness, _clock, _found = quiet_harness()
+    opened: list[bool] = []
+    window = QWidget()
+    qtbot.addWidget(window)
+    banner = UpdateBanner(harness.controller, lambda: opened.append(True), window)
+    assert banner.isHidden()
+
+    harness.controller.check()
+    assert banner.isHidden()  # nothing to say while the first check runs
+    qtbot.waitUntil(lambda: answered(harness))
+    assert not banner.isHidden()
+    assert banner.label.text() == "FairShuffle 1.2.0 is available. You have 1.0.1."
+    banner.button.click()
+    assert opened == [True]
+
+    harness.result = UpdateCheckFailed("offline")
+    harness.controller.check()
+    assert not banner.isHidden()  # no flicker during a later check
+    qtbot.waitUntil(lambda: answered(harness))
+    assert not banner.isHidden()  # and a failed one doesn't take it away
+
+    harness.result = CheckResult("1.2.0", NEW)
+    harness.controller.check()
+    qtbot.waitUntil(lambda: answered(harness))
+    assert banner.isHidden()

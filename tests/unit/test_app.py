@@ -112,6 +112,32 @@ def test_run_shows_the_tray_icon_and_exits_with_code_zero_on_quit(
     assert isinstance(panels[0], NowPlayingController)  # and the now playing panel (V1-10)
 
 
+@pytest.fixture(autouse=True)
+def opening_checks(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Count the update checks run() asks for because the user opened it, asking nobody."""
+    checks: list[bool] = []
+    monkeypatch.setattr(UpdateController, "check_on_open", lambda _self: checks.append(True))
+    return checks
+
+
+@pytest.mark.parametrize(
+    ("argv", "checks"), [(["FairShuffle.exe"], [True]), (["FairShuffle.exe", "--background"], [])]
+)
+def test_only_a_start_by_the_user_checks_for_an_update_at_once(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    opening_checks: list[bool],
+    argv: list[str],
+    checks: list[bool],
+) -> None:
+    monkeypatch.setattr(QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
+    monkeypatch.setattr(app, "TrayIcon", tray_that_quits_once_running)
+    monkeypatch.setattr("sys.argv", argv)
+
+    assert app.run() == 0
+    assert opening_checks == checks
+
+
 def test_run_explains_and_exits_with_code_one_without_a_notification_area(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:

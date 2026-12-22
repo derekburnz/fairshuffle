@@ -10,6 +10,7 @@ from fakes.fake_registry import FakeRegistry
 from fakes.ui_fakes import FakeAccount, HeldJobs, playlist
 from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
+from pytestqt.qtbot import QtBot
 
 from fairshuffle.shuffle.runner import Mode, Outcome, Result
 from fairshuffle.storage.startup import StartWithWindows
@@ -17,7 +18,8 @@ from fairshuffle.ui.account import AccountState, AccountStatus
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import Action, Finished, ShuffleController
 from fairshuffle.ui.tray import NOT_FINISHED, PLAY_TIP, UNDONE, TrayIcon
-from fairshuffle.ui.updates import UpdateController
+from fairshuffle.ui.updates import Stage, UpdateController
+from fairshuffle.update.release import CheckResult, Release
 
 
 @pytest.fixture
@@ -310,7 +312,7 @@ def test_the_pickers_check_for_updates_opens_the_same_window_as_the_menu(
         account=account,  # type: ignore[arg-type]
         playlists=lists,
         shuffles=shuffles,
-        updates=UpdateController(lambda: None),  # never checks: show_updates is faked
+        updates=UpdateController(lambda: None, checker=lambda: CheckResult("1.0.1", None)),
     )
     shown: list[bool] = []
     monkeypatch.setattr(icon, "show_updates", lambda: shown.append(True))
@@ -334,3 +336,33 @@ def test_without_updates_the_picker_has_no_updates_button(
 
     assert tray.picker is not None
     assert tray.picker.updates_button is None
+
+
+def test_with_the_picker_on_screen_the_banner_replaces_the_update_notice(
+    qapp: QApplication, qtbot: QtBot, account: FakeAccount, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    new = Release("9.9.9", "https://github.com/x", "https://github.com/x.exe", 1, None, None)
+    updates = UpdateController(lambda: None, checker=lambda: CheckResult("1.0.1", new))
+    icon = TrayIcon(
+        quit_app=lambda: None,
+        account=account,  # type: ignore[arg-type]
+        playlists=PlaylistController(account, runner=HeldJobs()),  # type: ignore[arg-type]
+        shuffles=ShuffleController(account, runner=HeldJobs()),  # type: ignore[arg-type]
+        updates=updates,
+    )
+    shown: list[str] = []
+    monkeypatch.setattr(icon, "showMessage", lambda title, *_: shown.append(title))
+
+    icon.show_picker()  # opening it asks for the check (V1-15)
+
+    assert icon.picker is not None and icon.picker.update_banner is not None
+    qtbot.waitUntil(icon.picker.update_banner.isVisible)
+    assert shown == []
+    icon.picker.update_banner.button.click()
+    assert icon.update_window is not None and icon.update_window.isVisible()
+    assert updates.status.stage is Stage.ANSWERED  # the answer it has, not a second request
+    icon.update_window.hide()
+    icon.picker.hide()
+    icon.show_update_found(new)
+    assert shown == ["FairShuffle 9.9.9 is available"]  # hidden again: the notice is needed
+    icon.hide()

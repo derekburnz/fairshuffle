@@ -6,10 +6,13 @@ checks it (update/installer.py), starts it and quits, and the installer puts the
 place and starts it again. A copy the installer didn't put on this PC (the portable zip, or a run
 from source) gets "Open download page" instead, since updating it would leave a second copy.
 
-FairShuffle also checks by itself (V1-4 A): a minute after it starts, then hourly it asks
-whether a day has passed since the last check, and if so checks quietly. A newer release shows a
-notification that opens this window; a failed quiet check is only logged. Settings has a box to
-turn the daily check off, and the time of the last check is kept in settings.json.
+FairShuffle also checks by itself, quietly. Opening it always checks (V1-15): when the user starts
+it, and when the picker opens if the last answer in this run is over an hour old. A copy left
+running, or started with Windows, checks once a day (V1-4 A): a minute after it starts, then hourly
+it asks whether a day has passed since the last check. A newer release shows a banner in the picker
+until it is installed, and a notification when the picker isn't on screen; both open this window. A
+failed quiet check is only logged. Settings has a box to turn all of these off, and the time of the
+last check is kept in settings.json.
 
 The window never updates while a shuffle or an Undo is running: quitting then would stop the
 run part way, so "Update now" waits, greyed out, and says why.
@@ -30,6 +33,7 @@ import requests
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeyEvent
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QProgressBar,
@@ -60,10 +64,16 @@ BUSY_NOTE = "Wait for the shuffle to finish, then update."
 DOWNLOADING = "Downloading FairShuffle {latest}\u2026"
 STARTING = "Starting the installer. FairShuffle will close and open again."
 
-AUTO_NOTE = "Asks GitHub for a newer FairShuffle. Nothing about you is sent."
+AUTO_NOTE = (
+    "Asks GitHub for a newer FairShuffle when you open it and once a day. "
+    "Nothing about you is sent."
+)
+BANNER_TIP = "See what's new and install it."
 DAY_SECONDS = 24 * 60 * 60
 FIRST_CHECK_MS = 60_000  # a minute after start, once the sign-in check is done
 RECHECK_MS = 60 * 60 * 1000  # then hourly, to see whether a day has passed
+OPEN_GAP_SECONDS = 60 * 60  # opening the picker again sooner than this trusts the last answer
+FAILED_GAP_SECONDS = 5 * 60  # and after a failed check it waits this long before asking again
 
 log = logging.getLogger(__name__)
 
@@ -113,7 +123,7 @@ class UpdateController(QObject):
     """Checks GitHub, downloads and starts the installer, and reports each step."""
 
     status_changed = Signal(object)  # an UpdateStatus
-    update_found = Signal(object)  # a Release, once per version, from a quiet daily check
+    update_found = Signal(object)  # a Release, once per version, from a quiet check
     auto_check_changed = Signal(bool)
 
     def __init__(
@@ -140,6 +150,9 @@ class UpdateController(QObject):
         self._clock = clock
         self._quiet = False
         self._announced: set[str] = set()
+        self._asked_at: float | None = None  # when the last check in this run ended, and
+        self._open_gap = OPEN_GAP_SECONDS  # how long opening the picker waits before another
+        self.available: CheckResult | None = None  # the newer release found, until a check says no
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.auto_check)
         self.status = UpdateStatus(Stage.IDLE)
@@ -149,10 +162,10 @@ class UpdateController(QObject):
         return settings.load().check_for_updates
 
     def set_auto_check(self, on: bool) -> None:
-        """The Settings box: turn the daily check on or off, saved at once."""
+        """The Settings box: turn the automatic checks on or off, saved at once."""
         if on != self.auto_check_on:
             settings.save(settings.changed(check_for_updates=on))
-            log.info("Daily update check turned %s", "on" if on else "off")
+            log.info("Automatic update checks turned %s", "on" if on else "off")
         self.auto_check_changed.emit(on)
 
     def start_daily_checks(
@@ -169,6 +182,19 @@ class UpdateController(QObject):
             return
         last = saved.last_update_check
         if last is not None and 0 <= self._clock() - last < DAY_SECONDS:
+            return
+        if self.status.stage in (Stage.CHECKING, Stage.DOWNLOADING, Stage.INSTALLING):
+            return
+        self._quiet = True
+        self.check()
+
+    def check_on_open(self) -> None:
+        """A quiet check because the user opened FairShuffle (V1-15), when the box is ticked. It
+        ignores the once a day rule, so a release published since the last check still shows."""
+        if not settings.load().check_for_updates:
+            return
+        last = self._asked_at
+        if last is not None and 0 <= self._clock() - last < self._open_gap:
             return
         if self.status.stage in (Stage.CHECKING, Stage.DOWNLOADING, Stage.INSTALLING):
             return
@@ -241,10 +267,18 @@ class UpdateController(QObject):
 
     def _on_checked(self, outcome: object) -> None:
         quiet, self._quiet = self._quiet, False
+        self._asked_at = self._clock()
         if not isinstance(outcome, CheckResult):
-            self._set(UpdateStatus(Stage.ANSWERED, error=str(outcome)))
+            self._open_gap = FAILED_GAP_SECONDS
+            if quiet and self.available is not None:
+                # Nobody asked, so an open window keeps offering the release already found.
+                self._set(UpdateStatus(Stage.ANSWERED, result=self.available))
+            else:
+                self._set(UpdateStatus(Stage.ANSWERED, error=str(outcome)))
             return  # a quiet check tries again within the hour; the log says why
-        settings.save(settings.changed(last_update_check=int(self._clock())))
+        self._open_gap = OPEN_GAP_SECONDS
+        settings.save(settings.changed(last_update_check=int(self._asked_at)))
+        self.available = outcome if outcome.newer and outcome.latest is not None else None
         latest = outcome.latest
         if outcome.newer and latest is not None:
             log.info("Update check: FairShuffle %s is available", latest.version)
@@ -296,6 +330,52 @@ def _download(
 ) -> Path:
     with requests.Session() as session:
         return installer.download(latest, session, progress=progress, cancelled=cancelled)
+
+
+class UpdateBanner(QFrame):
+    """The line at the top of the picker while a newer FairShuffle is out (V1-15).
+
+    It stays until the update is installed. A later check that fails leaves it up, and while a
+    check runs it keeps showing the last answer, so it never flickers.
+    """
+
+    def __init__(
+        self, updates: UpdateController, open_updates: Callable[[], None], parent: QWidget
+    ) -> None:
+        super().__init__(parent)  # never without one: shown alone it would be its own window
+        self._updates = updates
+        self.setObjectName("updateBanner")
+        self.setStyleSheet(
+            "#updateBanner { background: palette(alternate-base); border-radius: 6px;"
+            " border: 1px solid palette(accent); }"
+        )
+        self.label = QLabel()
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
+        self.label.setWordWrap(True)
+        font = self.label.font()
+        font.setBold(True)
+        self.label.setFont(font)
+        self.button = QPushButton("&Get update")
+        self.button.setToolTip(BANNER_TIP)
+        self.button.setAccessibleDescription(BANNER_TIP)
+        self.button.clicked.connect(open_updates)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 8, 12, 8)
+        row.addWidget(self.label, stretch=1)
+        row.addWidget(self.button)
+        updates.status_changed.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self, _status: object = None) -> None:
+        found = self._updates.available
+        text = ""
+        if found is not None and found.latest is not None:
+            text = AVAILABLE.format(latest=found.latest.version, current=found.current)
+        if text != self.label.text():
+            self.label.setText(text)
+            if text:
+                announce(self.label, text)
+        self.setVisible(bool(text))
 
 
 class UpdateWindow(QWidget):

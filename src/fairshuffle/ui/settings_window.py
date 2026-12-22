@@ -5,8 +5,8 @@ Two choices, each a tick box with a line under it saying what it does:
 - Start FairShuffle when I sign in to Windows (#173). Off by default. Only the built
   FairShuffle.exe can start with Windows, so from source the box is greyed out and says why.
 - Keep date added when shuffling (slower): the picker's own box (P4-4), kept in step with it.
-- Check for updates once a day (V1-4). On by default; the tray menu's Check for updates works
-  either way.
+- Check for updates automatically (V1-4, V1-15): when FairShuffle opens and once a day. On by
+  default; the tray menu's Check for updates works either way.
 
 Changes apply at once, as in Windows' own Settings, so there is no OK or Apply: Close (or Esc)
 only hides the window. The start with Windows box is read from the registry each time the
@@ -38,7 +38,7 @@ START_WITH_WINDOWS = "&Start FairShuffle when I sign in to Windows"
 START_NOTE = "FairShuffle waits in the tray, ready to shuffle. Off by default."
 START_NOT_AVAILABLE = "Only the installed FairShuffle.exe can start with Windows."
 START_FAILED = "Windows didn't allow the change. Try again, or use Settings > Apps > Startup."
-AUTO_UPDATES = "Check for &updates once a day"
+AUTO_UPDATES = "Check for &updates automatically"
 KEEP_DATE_ADDED = "&Keep date added when shuffling (slower)"
 CHANGE_APP_NOTE = "Use the Client ID of another Spotify developer app. You then sign in again."
 KEEP_NOTE = (

@@ -4,7 +4,7 @@ It holds whether shuffles keep each song's "date added" (keep-order mode, P4-4) 
 v1.0 (D17 A, #50), the Client ID of the user's own Spotify app, entered once in the setup window.
 A Client ID is a public app name, not a secret (sign-in uses PKCE), but it is tied to the user's
 Spotify account, so it is masked in logs like the .env value and never shows in a repr.
-Since V1-4 it also holds whether FairShuffle checks GitHub for updates once a day (on by default)
+Since V1-4 it also holds whether FairShuffle checks GitHub for updates by itself (on by default)
 and when it last did.
 
 A missing or damaged file gives the defaults, and a file that can't be saved only means the
