@@ -139,6 +139,16 @@ jobs:
             "$hash  $($_.Name)" | Out-File -Encoding ascii -NoNewline "$($_.FullName).sha256"
           }
 
+      - name: A copy of the installer under a name that never changes
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # The README's download button points at releases/latest/download/FairShuffle-Setup.exe,
+          # so it always gets the newest version (#241). The in-app updater keeps using the
+          # versioned name.
+          Copy-Item "dist\FairShuffle-$env:VERSION-setup.exe" "dist\FairShuffle-Setup.exe"
+
       - name: Keep the zip for the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -146,6 +156,7 @@ jobs:
           path: |
             dist/*.zip
             dist/*-setup.exe
+            dist/FairShuffle-Setup.exe
             dist/*.sha256
           if-no-files-found: error
           retention-days: 7
@@ -179,7 +190,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          files=(dist/*.zip dist/*-setup.exe dist/*.sha256)
+          files=(dist/*.zip dist/*-setup.exe dist/FairShuffle-Setup.exe dist/*.sha256)
           if gh release view "$TAG" > /dev/null 2>&1; then
             # No --clobber: a file already on the release is never swapped out silently.
             gh release upload "$TAG" "${files[@]}"

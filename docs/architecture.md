@@ -99,7 +99,8 @@ fairshuffle/
   .claude/   settings.json  hooks/format_python.py  agents/  skills/
   .github/   workflows/ci.yml  workflows/secret-scan.yml  ISSUE_TEMPLATE/  pull_request_template.md
   .pre-commit-config.yaml   gitleaks, ruff and hygiene hooks before every commit (D23)
-  docs/      planning/  architecture.md  spotify-setup.md  screenshots/ (scripts/make_screenshots.py draws them)
+  docs/      planning/  architecture.md  how-to-use.md  spotify-setup.md  development.md
+             screenshots/ (scripts/make_screenshots.py and make_demo.py draw them)
   assets/    icons/ (original tray icon, light and dark)
   src/fairshuffle/
     __init__.py         version string
@@ -210,6 +211,6 @@ FairShuffle acts as a remote control: the Spotify app plays the audio, and FairS
 | gitleaks | 8.30.1 | pre-commit hook and CI secret scan |
 | PyInstaller | 6.22.3 (D25, in the `build` dependency group) | `scripts/build_exe.py` builds `dist/FairShuffle/` from `packaging/fairshuffle.spec` |
 | Inno Setup | 6 (on GitHub's Windows runners; `winget install JRSoftware.InnoSetup` locally) | `scripts/build_exe.py --installer` wraps the folder in the per-user installer from `packaging/fairshuffle.iss` (D15 C, P9-1) |
-| Pillow | 13.0 (`docs` group) | writes the README demo GIF in `scripts/make_screenshots.py` (P8-5) |
+| Pillow | 13.0 (`docs` group) | writes the README's demo video in `scripts/make_demo.py` (P8-5) |
 
 A sample project with the proposed `pyproject.toml` resolved and locked cleanly with uv on Python 3.14.8, and ruff and pyright ran clean on it.
