@@ -9,8 +9,8 @@ is open. Spotify plays sound on that PC for about a minute. Steps, each printed 
 3. With True Shuffle on, Play deals a fair order and plays it from its first song.
 4. Bringing Spotify back puts its window on the taskbar again.
 
-At the end playback is paused, Spotify's own shuffle is off and Spotify is left open. Prints counts, timings and the app's own
-messages only: no song names, URIs, IDs or device names.
+At the end playback is paused, Spotify's own shuffle is off and Spotify is left open. Prints
+counts, timings and the app's own messages only: no song names, URIs, IDs or device names.
 
 Before running: signed in to FairShuffle with playback control, then FairShuffle quit from its
 tray menu (the script takes the app's lock) and, for step 1, Spotify closed.
