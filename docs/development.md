@@ -35,7 +35,7 @@ uv tool install "pyright[nodejs]==1.1.414"
 
 From source, a `.env` file with your Spotify Client ID wins over the setup window (which works from source too). [`spotify-setup.md`](spotify-setup.md) walks through registering your own Spotify developer app and filling in `.env`. `.env` is gitignored; never commit it.
 
-To try the shuffle against the real Spotify before the picker has its buttons, `scripts/live_shuffle_test.py` works on one playlist only: the one you own named exactly "Shuffle Test". Make one with about 30 songs, sign in from the tray, then quit FairShuffle so the script has the saved sign-in to itself (it refuses to start while the tray app runs, and it takes at most 100 songs):
+To try the shuffle against the real Spotify, `scripts/live_shuffle_test.py` works on one playlist only: the one you own named exactly "Shuffle Test". Make one with about 30 songs, sign in from the tray, then quit FairShuffle so the script has the saved sign-in to itself (it refuses to start while the tray app runs, and it takes at most 100 songs):
 
 ```powershell
 uv run python scripts/live_shuffle_test.py          # finds the playlist; writes nothing
