@@ -27,8 +27,9 @@ from enum import Enum, auto
 from typing import Any
 
 import shiboken6
-from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QColor,
     QFont,
     QHideEvent,
     QIcon,
@@ -36,6 +37,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPixmap,
+    QPolygonF,
     QShowEvent,
 )
 from PySide6.QtWidgets import (
@@ -46,7 +48,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QProgressBar,
     QSizePolicy,
-    QStyle,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -88,6 +89,21 @@ PAUSE_TIP = "Pause Spotify"
 NEXT_TIP = "Next song"
 PREVIOUS_TIP = "Previous song"
 LOGO_TIP = "Covers and songs from Spotify. Click to open the song playing now in Spotify."
+# Previous, Play or Pause and Next are white with an outline and a dark symbol in light and dark
+# mode alike (V1-17): white stands out on a dark window, and the outline keeps the button's
+# shape on a light one. The colours are fixed, so they never depend on the Windows theme, where
+# Qt's own media symbols came out dark on dark.
+BUTTON_FILL = "#ffffff"
+BUTTON_BORDER = "#767676"  # 4.5 to 1 against white, so the outline shows on a light window
+BUTTON_SYMBOL = "#1a1a1a"
+BUTTON_HOVER = "#ebebeb"
+BUTTON_PRESSED = "#d6d6d6"
+BUTTON_OFF_FILL = "#f2f2f2"  # greyed while a command runs
+BUTTON_OFF_BORDER = "#bdbdbd"
+BUTTON_OFF_SYMBOL = "#a3a3a3"
+SMALL_BUTTON = 36  # pixels across: Previous and Next
+MAIN_BUTTON = 44  # Play or Pause, a little bigger
+ICON_SCALES = (1.0, 2.0, 3.0)  # a sharp symbol at 100%, 200% and 300% display scale
 
 log = logging.getLogger(__name__)
 
@@ -366,16 +382,12 @@ class NowPlayingPanel(QWidget):
         self.tick_timer.setInterval(TICK_MS)
         self.tick_timer.timeout.connect(self._tick)
 
-        style = self.style()
-        self.previous_button = self._button(
-            style.standardIcon(QStyle.StandardPixmap.SP_MediaSkipBackward), PREVIOUS_TIP, 36
-        )
-        self.play_button = self._button(
-            style.standardIcon(QStyle.StandardPixmap.SP_MediaPlay), PLAY_TIP, 44
-        )
-        self.next_button = self._button(
-            style.standardIcon(QStyle.StandardPixmap.SP_MediaSkipForward), NEXT_TIP, 36
-        )
+        self.previous_button = self._button(Symbol.PREVIOUS, PREVIOUS_TIP, SMALL_BUTTON)
+        self.play_button = self._button(Symbol.PLAY, PLAY_TIP, MAIN_BUTTON)
+        # Drawn once: the Play or Pause button swaps between the two on every look.
+        self._play_icon = self.play_button.icon()
+        self._pause_icon = control_icon(Symbol.PAUSE, MAIN_BUTTON // 2)
+        self.next_button = self._button(Symbol.NEXT, NEXT_TIP, SMALL_BUTTON)
         self.previous_button.clicked.connect(lambda: controller.press(Command.PREVIOUS))
         self.play_button.clicked.connect(lambda: controller.press(Command.PLAY_PAUSE))
         self.next_button.clicked.connect(lambda: controller.press(Command.NEXT))
@@ -434,13 +446,16 @@ class NowPlayingPanel(QWidget):
         controller.status_changed.connect(self.show_status)
         self.show_status(controller.status)
 
-    def _button(self, icon: QIcon, tip: str, side: int) -> QToolButton:
+    def _button(self, symbol: Symbol, tip: str, side: int) -> QToolButton:
+        """A round white button with an outline and a dark symbol (V1-17)."""
         button = QToolButton()
-        button.setIcon(icon)
+        button.setIcon(control_icon(symbol, side // 2))
         button.setIconSize(QSize(side // 2, side // 2))
         button.setFixedSize(side, side)
         button.setToolTip(tip)
         button.setAccessibleName(tip)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setStyleSheet(button_style(side))
         return button
 
     # Shown on screen or not ---------------------------------------------------------------------
@@ -473,11 +488,8 @@ class NowPlayingPanel(QWidget):
         for button in (self.previous_button, self.play_button, self.next_button):
             button.setEnabled(ready)
         playing = has_song and status.is_playing
-        icon = (
-            QStyle.StandardPixmap.SP_MediaPause if playing else QStyle.StandardPixmap.SP_MediaPlay
-        )
         tip = PAUSE_TIP if playing else PLAY_TIP
-        self.play_button.setIcon(self.style().standardIcon(icon))
+        self.play_button.setIcon(self._pause_icon if playing else self._play_icon)
         self.play_button.setToolTip(tip)
         self.play_button.setAccessibleName(tip)
         self.spotify_logo.setEnabled(has_song and song is not None and song.uri is not None)
@@ -549,6 +561,86 @@ class NowPlayingPanel(QWidget):
         super().changeEvent(event)
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
             self._draw_logo()
+
+
+class Symbol(Enum):
+    """What a playback button shows."""
+
+    PLAY = auto()
+    PAUSE = auto()
+    NEXT = auto()
+    PREVIOUS = auto()
+
+
+def button_style(side: int) -> str:
+    """The style sheet of one round playback button, side pixels across. The focus ring is a
+    thicker dark outline, so the button the keyboard is on shows on the white fill."""
+    return (
+        f"QToolButton {{ background-color: {BUTTON_FILL}; border: 1px solid {BUTTON_BORDER};"
+        f" border-radius: {side // 2}px; }}"
+        f"QToolButton:hover {{ background-color: {BUTTON_HOVER}; }}"
+        f"QToolButton:pressed {{ background-color: {BUTTON_PRESSED}; }}"
+        f"QToolButton:focus {{ border: 2px solid {BUTTON_SYMBOL}; }}"
+        f"QToolButton:disabled {{ background-color: {BUTTON_OFF_FILL};"
+        f" border: 1px solid {BUTTON_OFF_BORDER}; }}"
+    )
+
+
+def control_icon(symbol: Symbol, side: int) -> QIcon:
+    """The symbol as an icon side pixels across: dark, and grey for a greyed button. Drawn here
+    rather than taken from the Windows style, so it looks the same in light and dark mode."""
+    icon = QIcon()
+    for scale in ICON_SCALES:
+        icon.addPixmap(symbol_pixmap(symbol, side, scale, BUTTON_SYMBOL), QIcon.Mode.Normal)
+        icon.addPixmap(symbol_pixmap(symbol, side, scale, BUTTON_OFF_SYMBOL), QIcon.Mode.Disabled)
+    return icon
+
+
+def symbol_pixmap(symbol: Symbol, side: int, scale: float, colour: str) -> QPixmap:
+    """One playback symbol in colour on a clear background."""
+    pixmap = QPixmap(round(side * scale), round(side * scale))
+    pixmap.setDevicePixelRatio(scale)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.fillPath(symbol_path(symbol, side), QColor(colour))
+    painter.end()
+    return pixmap
+
+
+def symbol_path(symbol: Symbol, side: float) -> QPainterPath:
+    """The outline of a symbol in a square side across: a triangle for Play, two bars for Pause,
+    a triangle running into a bar for Next, and its mirror image for Previous."""
+    path = QPainterPath()
+    top, bottom, middle = side * 0.18, side * 0.82, side * 0.5
+    if symbol is Symbol.PAUSE:
+        bar = side * 0.2
+        path.addRoundedRect(QRectF(side * 0.22, top, bar, bottom - top), 1, 1)
+        path.addRoundedRect(QRectF(side * 0.58, top, bar, bottom - top), 1, 1)
+        return path
+    if symbol is Symbol.PLAY:  # set a little right of centre, where a triangle looks centred
+        path.addPolygon(_triangle(side * 0.27, side * 0.85, top, bottom, middle))
+        return path
+    bar = side * 0.14
+    if symbol is Symbol.NEXT:
+        path.addPolygon(_triangle(side * 0.14, side * 0.68, top, bottom, middle))
+        path.addRect(QRectF(side * 0.72, top, bar, bottom - top))
+    else:
+        path.addPolygon(_triangle(side * 0.86, side * 0.32, top, bottom, middle))
+        path.addRect(QRectF(side * 0.14, top, bar, bottom - top))
+    return path
+
+
+def _triangle(base_x: float, tip_x: float, top: float, bottom: float, middle: float) -> QPolygonF:
+    """A triangle with an upright side at base_x and its point at tip_x, closed."""
+    return QPolygonF(
+        [
+            QPointF(base_x, top),
+            QPointF(base_x, bottom),
+            QPointF(tip_x, middle),
+            QPointF(base_x, top),
+        ]
+    )
 
 
 def minutes(ms: int | None) -> str:
