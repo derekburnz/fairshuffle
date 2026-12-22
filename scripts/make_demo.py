@@ -6,8 +6,9 @@ The story: play a playlist, turn on True Shuffle and hear it in a fair random or
 Shuffle the playlist itself. It is drawn like the screenshots (P8-5, make_screenshots.py): the
 playlists, songs and covers are made up, nothing signs in, calls Spotify or shows the desktop, and
 the mouse pointer is painted on. Every song starts with its place in the playlist, so the change
-from 1, 2, 3 to a random order is easy to see. The random order is a real deal from FairShuffle's
-own shuffle engine.
+from 1, 2, 3 to a random order is easy to see. The random order is dealt by FairShuffle's own
+shuffle engine from a fixed seed, so every run draws the same film; the app itself deals from the
+system's secure random numbers.
 
 Run it on Windows for the look the app has there. The size is the same on every PC, whatever its
 display scale.
@@ -18,6 +19,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from random import Random
 
 # Before Qt starts: one and a half times normal size on every PC, whatever Windows is set to.
 os.environ["QT_ENABLE_HIGHDPI_SCALING"] = "0"
@@ -71,13 +73,14 @@ from fairshuffle.ui.theme import ThemeController
 from fairshuffle.ui.true_shuffle import ToggleState, ToggleStatus, TrueShuffleController
 
 SCALE = 1.5
-WINDOW = (681, 640)  # the picker with its now playing panel, tall enough for five songs up next
+WINDOW = (681, 690)  # the picker with its now playing panel, tall enough for five songs up next
 MARGIN = 24
 CAPTION = 76  # the strip above the window that says what is happening
 BACKDROP = QColor("#31415e")
 FRAME_MS = 40  # 25 pictures a second while something moves
 MOVE_FRAMES = 16
 UP_NEXT = 5
+DEAL = 7  # the seed of the order shown
 # Made-up songs, one for each place in the 60-song playlist: a first and a second word.
 FIRST = ("Paper", "Midnight", "Golden", "Distant", "Velvet", "Silver", "Quiet", "Electric")
 SECOND = ("Lanterns", "Avenue", "Harbor", "Skyline", "Static", "Meadow", "Signals")
@@ -337,7 +340,7 @@ def main() -> int:
     film.say("Turn on True Shuffle", "The song playing now carries on to its end.")
     film.hold(1200)
     play_out(film, panel, 0, 171)
-    fair = shuffled(in_order[1:])
+    fair = shuffled(in_order[1:], Random(DEAL))  # noqa: S311  # a film, not a real shuffle
     playing.show(fair, 0, 0)
     film.say("Every song is equally likely to be next", "The playlist itself is not changed.")
     film.hold(3200)

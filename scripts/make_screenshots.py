@@ -25,7 +25,7 @@ if sys.platform != "win32":
 
 from PIL import Image
 from PySide6.QtCore import QObject, QPoint, Signal
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPalette
 from PySide6.QtWidgets import QApplication, QWidget
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +61,7 @@ from fairshuffle.update.release import CheckResult, Release  # noqa: E402
 OUT = ROOT / "docs" / "screenshots"
 BACKGROUND = QColor("#e8ecf1")  # a soft grey behind each window, like the earlier screenshots
 MARGIN = 20
+ACCENTS = {Theme.LIGHT: "#0067c0", Theme.DARK: "#4cc2ff"}  # what Windows 11 starts with
 EXE = Path("C:/Program Files/FairShuffle/FairShuffle.exe")
 PLAYLISTS = (
     ("Road Trip", 60),
@@ -189,6 +190,10 @@ def ignore_saved_settings(theme: Theme) -> None:
     settings.load = lambda *_args, **_kwargs: Settings()  # type: ignore[assignment]
     settings.save = lambda *_args, **_kwargs: None  # type: ignore[assignment]
     apply_theme(theme)
+    # Windows 11's own blue, not the accent colour picked on this PC.
+    accent = QPalette()
+    accent.setColor(QPalette.ColorRole.Accent, QColor(ACCENTS[theme]))
+    QApplication.setPalette(accent)
 
 
 def main() -> int:
@@ -278,6 +283,7 @@ def main() -> int:
         shuffles=shuffles,
         taskbar_light=lambda: False,
         updates=updates,
+        true_shuffle=true_shuffle,
     )
     tray.menu.adjustSize()
     save(framed(tray.menu.grab().toImage()), "tray-menu.png")
