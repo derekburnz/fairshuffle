@@ -68,7 +68,6 @@ AUTO_NOTE = (
     "Asks GitHub for a newer FairShuffle when you open it and once a day. "
     "Nothing about you is sent."
 )
-BANNER_TIP = "See what's new and install it."
 DAY_SECONDS = 24 * 60 * 60
 FIRST_CHECK_MS = 60_000  # a minute after start, once the sign-in check is done
 RECHECK_MS = 60 * 60 * 1000  # then hourly, to see whether a day has passed
@@ -336,12 +335,11 @@ class UpdateBanner(QFrame):
     """The line at the top of the picker while a newer FairShuffle is out (V1-15).
 
     It stays until the update is installed. A later check that fails leaves it up, and while a
-    check runs it keeps showing the last answer, so it never flickers.
+    check runs it keeps showing the last answer, so it never flickers. The button that installs
+    it is in the picker's button row (V1-16).
     """
 
-    def __init__(
-        self, updates: UpdateController, open_updates: Callable[[], None], parent: QWidget
-    ) -> None:
+    def __init__(self, updates: UpdateController, parent: QWidget) -> None:
         super().__init__(parent)  # never without one: shown alone it would be its own window
         self._updates = updates
         self.setObjectName("updateBanner")
@@ -355,14 +353,9 @@ class UpdateBanner(QFrame):
         font = self.label.font()
         font.setBold(True)
         self.label.setFont(font)
-        self.button = QPushButton("&Get update")
-        self.button.setToolTip(BANNER_TIP)
-        self.button.setAccessibleDescription(BANNER_TIP)
-        self.button.clicked.connect(open_updates)
         row = QHBoxLayout(self)
         row.setContentsMargins(12, 8, 12, 8)
         row.addWidget(self.label, stretch=1)
-        row.addWidget(self.button)
         updates.status_changed.connect(self.refresh)
         self.refresh()
 
