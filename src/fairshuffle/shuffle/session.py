@@ -343,32 +343,42 @@ def top_up(
 
 
 def _still_queued(client: SpotifyClient, session: Session) -> tuple[str, ...] | None:
-    """The songs of session.queued that are still in Spotify's queue. Spotify lists what plays
-    next, its queue first and then the playlist's own songs, about 20 in all; every song we
-    queue is a song of the playlist too, so only the start of the list counts: the songs still
-    queued are the last of ours, in order, at its top. When none of ours is there, they are
-    gone only if the list starts with the playlist's own next song: a list that starts with
-    other songs may be songs the user queued ahead of ours. None when it can't tell or can't be
-    read."""
+    """The songs of session.queued that are still in Spotify's queue, or None when it can't
+    tell (or can't read it). Spotify lists what plays next, its queue first and then the
+    playlist's own songs, about 20 in all. Ours still queued come first among our songs in that
+    list, in order: at the top, or after songs the user queued ahead of them. So the first of
+    ours listed marks where they start (any before it in our order were heard or skipped), and
+    from there each of ours found further down, in order, is kept; one the user took out of the
+    queue is not. Every song we queue is a song of the playlist too, so the queue counts as
+    cleared only when none of ours is listed at all and the list starts with a song of the
+    playlist. Keeping a song too many only queues one fewer; forgetting one that is still
+    queued would queue more than ever comes out, so anything unclear keeps.
+    """
     try:
         listed = player.queue(client)
     except SpotifyError:
         return None
     uris = [song.uri for song in listed.upcoming]
     queued = session.queued
-    for heard in range(len(queued)):
-        rest = queued[heard:]
-        if tuple(uris[: len(rest)]) == rest:
-            return rest
-    if not uris or uris[0] in session.original:
-        return ()
-    return None
+    first = next((at for at, uri in enumerate(uris) if uri in queued), None)
+    if first is None:
+        if not uris or uris[0] in session.original:
+            return ()
+        return None
+    kept: list[str] = []
+    at = first
+    for song in queued[queued.index(uris[first]) :]:
+        if song in uris[at:]:
+            at = uris.index(song, at) + 1
+            kept.append(song)
+    return tuple(kept)
 
 
 def _heard_through(queued: Sequence[str], song: str | None) -> list[str]:
     """Without Spotify's queue to go by: take the song on as reached through the queue, so it
     and any queued before it are done. Wrong only when the user picked that very song in the
-    playlist, and then it simply plays once more later."""
+    playlist: then Spotify's queued copy plays later, untracked, and the queue holds one more
+    than QUEUE_AHEAD until it has played."""
     if song not in queued:
         return list(queued)
     return list(queued[queued.index(song) + 1 :])

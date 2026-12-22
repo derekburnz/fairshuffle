@@ -366,6 +366,30 @@ def test_picking_the_next_queued_song_in_the_playlist_keeps_it_queued(
     assert app.queue == queued_now()  # and nothing went in twice
 
 
+def test_a_song_taken_out_of_spotifys_queue_never_makes_it_queue_more_and_more(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    app.queue.remove(queued_now()[3])  # the user removed one of ours in Spotify
+
+    for _ in range(5):
+        session = play_next(client, app, session)
+        assert len(app.queue) <= AHEAD  # Spotify can't take extra songs out again
+
+
+def test_songs_the_user_queued_ahead_of_ours_never_make_it_queue_more_and_more(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    theirs = [song for song in SONGS if song not in queued_now() and song != NOW][:2]
+    app.queue[:0] = theirs  # two songs of the same playlist the user queued first
+
+    for _ in range(5):
+        session = play_next(client, app, session)
+        assert len(app.queue) <= AHEAD + len(theirs)
+    assert session.queued == tuple(app.queue[-len(session.queued) :])
+
+
 def test_without_spotifys_queue_the_song_on_counts_as_heard_through_it(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
