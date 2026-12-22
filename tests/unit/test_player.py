@@ -504,3 +504,99 @@ def test_a_429_on_a_queue_add_is_handed_back_at_once_not_sent_late(
         player.add_to_queue(client, "spotify:track:fakesong2")
 
     assert len(spotify.calls) == 1  # a song queued late could land after True Shuffle went off
+
+
+# Volume (PUT /me/player/volume, checked against Spotify's reference 2026-12-22)
+
+
+def test_the_device_says_how_loud_it_is_and_whether_that_can_change(
+    fake: FakePlayer, client: SpotifyClient
+) -> None:
+    fake.devices[0].volume_percent = 64
+    fake.add_device("fake-device-2", is_active=False, supports_volume=False, volume_percent=None)
+    player.play(client, context_uri=PLAYLIST)
+
+    state = player.playback_state(client)
+    found = player.devices(client)
+
+    assert state is not None and state.device is not None
+    assert (state.device.volume_percent, state.device.supports_volume) == (64, True)
+    assert (found[1].volume_percent, found[1].supports_volume) == (None, False)
+
+
+@pytest.mark.parametrize("volume", [-1, 101, "50", True, 12.5])
+def test_a_volume_spotify_made_up_is_not_believed(
+    spotify: responses.RequestsMock, client: SpotifyClient, volume: object
+) -> None:
+    device = {"id": "fake-device-1", "name": "Fake PC", "type": "Computer", "is_active": True}
+    spotify.get(
+        f"{API_BASE}/me/player/devices",
+        json={"devices": [{**device, "volume_percent": volume, "supports_volume": "yes"}]},
+    )
+
+    found = player.devices(client)[0]
+
+    assert found.volume_percent is None
+    assert found.supports_volume is False  # only a real true counts
+
+
+def test_set_volume_sends_the_percent_to_the_device(
+    fake: FakePlayer, client: SpotifyClient
+) -> None:
+    player.set_volume(client, 35, "fake-device-1")
+
+    assert fake.devices[0].volume_percent == 35
+    call = fake.commands()[-1]
+    assert call.method == "PUT" and call.path.endswith("/me/player/volume")
+    assert call.query == {"volume_percent": ["35"], "device_id": ["fake-device-1"]}
+    assert call.body is None
+
+
+@pytest.mark.parametrize("percent", [0, 100])
+def test_silent_and_full_volume_are_allowed(
+    fake: FakePlayer, client: SpotifyClient, percent: int
+) -> None:
+    player.set_volume(client, percent)
+
+    assert fake.devices[0].volume_percent == percent
+    assert fake.commands()[-1].query == {"volume_percent": [str(percent)]}
+
+
+@pytest.mark.parametrize("percent", [-1, 101, 50.0, True, "50"])
+def test_a_volume_outside_0_to_100_never_leaves_the_app(
+    fake: FakePlayer, client: SpotifyClient, percent: object
+) -> None:
+    with pytest.raises(ValueError, match="0 to 100"):
+        player.set_volume(client, percent)  # pyright: ignore[reportArgumentType]
+    assert fake.commands() == []
+
+
+def test_a_device_with_its_own_volume_refuses(fake: FakePlayer, client: SpotifyClient) -> None:
+    fake.devices[0].supports_volume = False
+
+    with pytest.raises(PlayerRefused):
+        player.set_volume(client, 20)
+
+    assert fake.devices[0].volume_percent == 50
+
+
+def test_volume_needs_premium_and_a_device(fake: FakePlayer, client: SpotifyClient) -> None:
+    fake.premium = False
+    with pytest.raises(PremiumRequired):
+        player.set_volume(client, 20)
+
+    fake.premium = True
+    fake.devices[0].is_active = False
+    with pytest.raises(NoActiveDevice):
+        player.set_volume(client, 20)
+
+
+def test_a_429_on_a_volume_change_is_handed_back_at_once_not_sent_late(
+    spotify: responses.RequestsMock, client: SpotifyClient
+) -> None:
+    spotify.put(f"{API_BASE}/me/player/volume", status=429, headers={"Retry-After": "2"})
+
+    with pytest.raises(RateLimited):
+        player.set_volume(client, 20)
+
+    assert len(spotify.calls) == 1  # by then the slider has moved on: the newest volume wins

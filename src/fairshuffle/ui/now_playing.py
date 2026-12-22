@@ -1,5 +1,5 @@
 """The now playing panel beside the picker's list (V1-10): the song on now in the Spotify app with
-its cover, play or pause, next and previous, and the songs coming next.
+its cover, play or pause, next and previous, a volume slider and the songs coming next.
 
 NowPlayingController reads and commands Spotify; NowPlayingPanel shows what it reports.
 
@@ -15,6 +15,11 @@ Spotify's player pages say the order of execution is not guaranteed across Playe
 after a command the panel looks again a moment later (SETTLE_MS) rather than guessing the result.
 Like the other controllers, anything that talks to Spotify runs on Qt's thread pool and reports
 back through a signal, and a generation number drops a result that arrives after a sign-out.
+
+The volume slider (V1-25) sets the volume of the device Spotify plays on (PUT /me/player/volume),
+not Windows' own volume. A drag makes a burst of changes, so they are rate limited the way a
+router holds back a burst of routing updates: the first goes out at once, and after that only
+the newest one, at most every VOLUME_SEND_MS and never two at a time.
 """
 
 from __future__ import annotations
@@ -27,15 +32,28 @@ from enum import Enum, auto
 from typing import Any
 
 import shiboken6
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QPointF,
+    QRectF,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QFont,
     QHideEvent,
     QIcon,
     QImage,
+    QMouseEvent,
     QPainter,
     QPainterPath,
+    QPalette,
+    QPen,
     QPixmap,
     QPolygonF,
     QShowEvent,
@@ -48,6 +66,9 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QProgressBar,
     QSizePolicy,
+    QSlider,
+    QStyle,
+    QStyleOptionSlider,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -72,6 +93,11 @@ from fairshuffle.ui.spotify_logo import logo_pixmap
 POLL_MS = 2_000
 QUEUE_EVERY = 8  # looks between queue reads when nothing else asks for one (about 16 s)
 SETTLE_MS = 400  # the look after a command waits this long for Spotify to carry it out
+VOLUME_SEND_MS = 300  # while the slider moves, the newest volume goes out at most this often
+# After a volume change Spotify can still report the old volume for a moment (it promises no
+# order between Player calls). Its answer is not believed for this long, or the slider would jump
+# back under the user's hand.
+VOLUME_HOLD_MS = 1_500
 
 NOT_SIGNED_IN = "Sign in to Spotify from the tray menu to see what's playing."
 NEEDS_PLAYBACK_SIGN_IN = 'Pick "Allow playback control" in the tray menu to see what\'s playing.'
@@ -89,6 +115,11 @@ PAUSE_TIP = "Pause Spotify"
 NEXT_TIP = "Next song"
 PREVIOUS_TIP = "Previous song"
 LOGO_TIP = "Covers and songs from Spotify. Click to open the song playing now in Spotify."
+VOLUME_TIP = "Volume in Spotify: {percent}%"
+NO_VOLUME_TIP = "The device Spotify is playing on has its own volume control."
+VOLUME_ICON = 18  # pixels across: the speaker beside the slider
+VOLUME_STEP = 2  # percent for one press of an arrow key
+VOLUME_PAGE = 10  # percent for Page Up or Page Down
 # Previous, Play or Pause and Next are white with an outline and a dark symbol in light and dark
 # mode alike (V1-17): white stands out on a dark window, and the outline keeps the button's
 # shape on a light one. The colours are fixed, so they never depend on the Windows theme, where
@@ -126,6 +157,8 @@ class PanelStatus:
     upcoming: tuple[player.NowPlaying, ...] = field(default=(), repr=False)
     message: str | None = field(default=None, repr=False)  # the last command's failure, if any
     busy: bool = False  # a command is under way; the buttons wait for it
+    volume: int | None = None  # 0 to 100 on the device Spotify plays on; None when it doesn't say
+    can_set_volume: bool = False  # False for a device with only its own volume buttons
 
 
 class Command(Enum):
@@ -164,6 +197,9 @@ class NowPlayingController(QObject):
         self._looking = False
         self._looks = 0
         self._want_queue = True
+        self._device_id: str | None = None  # where the last look found Spotify playing
+        self._volume_wanted: int | None = None  # the slider's newest volume, not sent yet
+        self._volume_sending = False
         self.poll_timer = QTimer(self)
         self.poll_timer.setInterval(POLL_MS)
         self.poll_timer.timeout.connect(self.look)
@@ -171,6 +207,13 @@ class NowPlayingController(QObject):
         self.settle_timer.setSingleShot(True)
         self.settle_timer.setInterval(SETTLE_MS)
         self.settle_timer.timeout.connect(self.look)
+        self.volume_timer = QTimer(self)  # the gap between two volume changes
+        self.volume_timer.setSingleShot(True)
+        self.volume_timer.setInterval(VOLUME_SEND_MS)
+        self.volume_timer.timeout.connect(self._send_volume)
+        self.volume_hold_timer = QTimer(self)
+        self.volume_hold_timer.setSingleShot(True)
+        self.volume_hold_timer.setInterval(VOLUME_HOLD_MS)
         account.status_changed.connect(self._on_account_status)
         self._set(self._signed_out_status() or self._status)
 
@@ -218,6 +261,39 @@ class NowPlayingController(QObject):
             lambda result: self._sent(generation, result),
         )
 
+    def set_volume(self, percent: int) -> None:
+        """The volume slider moved. Ignored when nothing plays or the device has its own volume.
+
+        The first change goes out at once. While it is under way, or within VOLUME_SEND_MS of
+        it, later ones only replace the volume that goes out next, so a drag across the slider
+        costs a few calls rather than one per step.
+        """
+        status = self._status
+        ready = status.state is PanelState.PLAYING and status.can_set_volume
+        if self._ready_client() is None or not ready:
+            return
+        percent = max(0, min(100, percent))
+        self._volume_wanted = percent
+        # No signal: the slider already shows it, and redrawing the panel at every step of a
+        # drag would be wasted work.
+        self._status = _replace(status, volume=percent)
+        if not self._volume_sending and not self.volume_timer.isActive():
+            self._send_volume()
+
+    def _send_volume(self) -> None:
+        client = self._ready_client()
+        percent = self._volume_wanted
+        if client is None or percent is None or self._volume_sending:
+            return
+        self._volume_wanted = None
+        self._volume_sending = True
+        self.volume_timer.start()
+        generation, device_id = self._generation, self._device_id
+        self._run(
+            lambda: _send_volume(client, percent, device_id),
+            lambda result: self._volume_sent(generation, result),
+        )
+
     # Results ------------------------------------------------------------------------------------
 
     def _seen(self, generation: int, seen: object) -> None:
@@ -233,8 +309,14 @@ class NowPlayingController(QObject):
         state = seen.state
         if state is None or state.item is None:
             self._want_queue = True
+            self._device_id = self._volume_wanted = None
             self._set(PanelStatus(PanelState.NOTHING_PLAYING, message=NOTHING_PLAYING))
             return
+        device = state.device
+        self._device_id = device.id if device is not None else None
+        volume = device.volume_percent if device is not None else None
+        if self._changing_volume():
+            volume = self._status.volume  # ours is newer than what Spotify says just now
         previous = self._status.song
         if previous is None or previous.uri != state.item.uri:
             self._want_queue = seen.queue is None  # the song changed: read the queue next time
@@ -247,8 +329,32 @@ class NowPlayingController(QObject):
                 progress_ms=state.progress_ms,
                 upcoming=upcoming,
                 message=self._status.message,
+                volume=volume,
+                can_set_volume=(
+                    device is not None and device.supports_volume and not device.is_restricted
+                ),
             )
         )
+
+    def _changing_volume(self) -> bool:
+        waiting = self._volume_wanted is not None or self._volume_sending
+        return waiting or self.volume_hold_timer.isActive()
+
+    def _volume_sent(self, generation: int, result: object) -> None:
+        self._volume_sending = False  # whichever sign-in sent it, it is back: the next may go
+        if generation == self._generation:
+            if isinstance(result, _Failed):
+                # Say why, drop what was waiting and read the real volume back for the slider.
+                self._volume_wanted = None
+                self.volume_hold_timer.stop()
+                self._set(_replace(self._status, message=result.message))
+                self.settle_timer.start()
+                return
+            self.volume_hold_timer.start()
+            if self._status.message is not None:
+                self._set(_replace(self._status, message=None))
+        if self._volume_wanted is not None and not self.volume_timer.isActive():
+            self._send_volume()
 
     def _sent(self, generation: int, result: object) -> None:
         if generation != self._generation:
@@ -279,6 +385,11 @@ class NowPlayingController(QObject):
         self._generation += 1  # anything under way belongs to the old sign-in
         self._looking = False
         self.settle_timer.stop()
+        # A volume change still on its way keeps _volume_sending until it is back, so the next
+        # one can't overtake it even when the account only changed, not signed out.
+        self._device_id = self._volume_wanted = None
+        self.volume_timer.stop()
+        self.volume_hold_timer.stop()
         signed_out = self._signed_out_status()
         if signed_out is not None:
             self._set(signed_out)
@@ -322,7 +433,7 @@ class ElidedLabel(QLabel):
 
 
 class NowPlayingPanel(QWidget):
-    """The panel: cover, title, artist, a time bar, three buttons and Up next.
+    """The panel: cover, title, artist, a time bar, three buttons, a volume slider and Up next.
 
     It looks at Spotify only while it is on screen: shown, it tells the controller to watch;
     hidden (or its window hidden or minimised), to stop.
@@ -400,6 +511,21 @@ class NowPlayingPanel(QWidget):
         controls.addWidget(self.next_button)
         controls.addStretch()
 
+        self.volume_icon = QLabel()
+        self.volume_icon.setFixedSize(VOLUME_ICON, VOLUME_ICON)
+        self.volume_slider = VolumeSlider()
+        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setSingleStep(VOLUME_STEP)
+        self.volume_slider.setPageStep(VOLUME_PAGE)
+        self.volume_slider.setAccessibleName("Volume")
+        self.volume_slider.valueChanged.connect(self._volume_moved)
+        self.volume_row = QWidget()  # hidden with the song when nothing plays
+        volume = QHBoxLayout(self.volume_row)
+        volume.setContentsMargins(0, 0, 0, 0)
+        volume.setSpacing(8)
+        volume.addWidget(self.volume_icon)
+        volume.addWidget(self.volume_slider, stretch=1)
+
         self.up_next = QLabel("Up next")
         up_next_font = QFont(self.up_next.font())
         up_next_font.setWeight(QFont.Weight.DemiBold)
@@ -437,6 +563,7 @@ class NowPlayingPanel(QWidget):
         layout.addWidget(self.time_bar)
         layout.addLayout(times)
         layout.addWidget(self.controls)
+        layout.addWidget(self.volume_row)
         layout.addWidget(self.up_next)
         layout.addWidget(self.queue_list, stretch=1)
         layout.addWidget(self.spotify_logo, alignment=Qt.AlignmentFlag.AlignRight)
@@ -478,7 +605,15 @@ class NowPlayingPanel(QWidget):
         self._status = status
         song = status.song if status.state is PanelState.PLAYING else None
         has_song = song is not None
-        for widget in (self.cover, self.title, self.artist, self.time_bar, self.controls):
+        shown_with_song = (
+            self.cover,
+            self.title,
+            self.artist,
+            self.time_bar,
+            self.controls,
+            self.volume_row,
+        )
+        for widget in shown_with_song:
             widget.setVisible(has_song)
         self.elapsed.setVisible(has_song)
         self.length.setVisible(has_song)
@@ -493,6 +628,12 @@ class NowPlayingPanel(QWidget):
         self.play_button.setToolTip(tip)
         self.play_button.setAccessibleName(tip)
         self.spotify_logo.setEnabled(has_song and song is not None and song.uri is not None)
+        self.volume_slider.setEnabled(has_song and status.can_set_volume)
+        # Not while the handle is held: Spotify's answer must not pull it from under the mouse.
+        if status.volume is not None and not self.volume_slider.isSliderDown():
+            with QSignalBlocker(self.volume_slider):  # Spotify's volume, not a change of ours
+                self.volume_slider.setValue(status.volume)
+        self._show_volume()
         if song is not None:
             self.title.set_full_text(song.title)
             self.artist.set_full_text(song.artists)
@@ -509,6 +650,23 @@ class NowPlayingPanel(QWidget):
         song = self._status.song
         if song is not None and song.uri is not None:
             self._open_song(song.uri)
+
+    def _volume_moved(self, percent: int) -> None:
+        self._controller.set_volume(percent)
+        self._show_volume()
+
+    def _show_volume(self) -> None:
+        """The slider's tooltip and the speaker beside it, crossed out at 0."""
+        percent = self.volume_slider.value()
+        enabled = self.volume_slider.isEnabled()
+        tip = VOLUME_TIP.format(percent=percent) if enabled else NO_VOLUME_TIP
+        self.volume_slider.setToolTip(tip)
+        self.volume_slider.setAccessibleDescription(tip)
+        self.volume_icon.setToolTip(tip)
+        group = QPalette.ColorGroup.Active if enabled else QPalette.ColorGroup.Disabled
+        colour = self.palette().color(group, QPalette.ColorRole.WindowText)
+        ratio = self.devicePixelRatioF()
+        self.volume_icon.setPixmap(speaker_pixmap(VOLUME_ICON, ratio, colour, muted=percent == 0))
 
     def _tick(self) -> None:
         self._progress += TICK_MS
@@ -561,6 +719,68 @@ class NowPlayingPanel(QWidget):
         super().changeEvent(event)
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
             self._draw_logo()
+            self._show_volume()
+
+
+class VolumeSlider(QSlider):
+    """A slider that goes to where it is clicked, as volume sliders do. Qt's own only moves one
+    page step toward a click on the track."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(Qt.Orientation.Horizontal, parent)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() is Qt.MouseButton.LeftButton:
+            option = QStyleOptionSlider()
+            self.initStyleOption(option)
+            handle = self.style().subControlRect(
+                QStyle.ComplexControl.CC_Slider, option, QStyle.SubControl.SC_SliderHandle, self
+            )
+            if not handle.contains(event.position().toPoint()):
+                # Put the middle of the handle under the mouse; Qt then starts a drag from there.
+                span = self.width() - handle.width()
+                x = round(event.position().x() - handle.width() / 2)
+                self.setValue(
+                    QStyle.sliderValueFromPosition(self.minimum(), self.maximum(), x, span)
+                )
+        super().mousePressEvent(event)
+
+
+def speaker_pixmap(side: int, scale: float, colour: QColor, *, muted: bool) -> QPixmap:
+    """A speaker in colour on a clear background, with sound waves, or a cross when muted."""
+    pixmap = QPixmap(round(side * scale), round(side * scale))
+    pixmap.setDevicePixelRatio(scale)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    body = QPainterPath()
+    body.addPolygon(
+        QPolygonF(
+            [
+                QPointF(side * 0.08, side * 0.36),
+                QPointF(side * 0.26, side * 0.36),
+                QPointF(side * 0.48, side * 0.16),
+                QPointF(side * 0.48, side * 0.84),
+                QPointF(side * 0.26, side * 0.64),
+                QPointF(side * 0.08, side * 0.64),
+                QPointF(side * 0.08, side * 0.36),
+            ]
+        )
+    )
+    painter.fillPath(body, colour)
+    pen = QPen(colour, side * 0.09)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    if muted:
+        left, right, top, bottom = side * 0.64, side * 0.9, side * 0.37, side * 0.63
+        painter.drawLine(QPointF(left, top), QPointF(right, bottom))
+        painter.drawLine(QPointF(left, bottom), QPointF(right, top))
+    else:
+        for radius in (side * 0.16, side * 0.32):  # two arcs opening to the right
+            box = QRectF(side * 0.5 - radius, side * 0.5 - radius, radius * 2, radius * 2)
+            painter.drawArc(box, -45 * 16, 90 * 16)
+    painter.end()
+    return pixmap
 
 
 class Symbol(Enum):
@@ -714,6 +934,12 @@ def _send(client: SpotifyClient, command: Command, playing: bool) -> object:
             player.previous_track(client, device.id)
 
     return _guarded(work)
+
+
+def _send_volume(client: SpotifyClient, percent: int, device_id: str | None) -> object:
+    """On the worker: the slider's volume, for the device the last look saw (the one whose
+    volume the slider shows). No device ID means the device Spotify is active on."""
+    return _guarded(lambda: player.set_volume(client, percent, device_id))
 
 
 def _guarded(work: Callable[[], object]) -> object:

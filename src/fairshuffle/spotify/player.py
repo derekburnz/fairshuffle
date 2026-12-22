@@ -13,6 +13,10 @@ account. GET /me/player/queue (re-checked 2026-12-20, with the December 2026 cha
 user-read-playback-state and documents no limit on how many songs it lists. Every command page
 says "The order of execution is not guaranteed when you use this API with other Player API
 endpoints", so callers read the state back after a sequence of commands (shuffle/session.py).
+PUT /me/player/volume (checked 2026-12-22) takes volume_percent, "a value from 0 to 100
+inclusive", with the same scope and Premium rule, and the device in GET /me/player carries
+volume_percent (it can be null) and supports_volume, "If this device can be used to set the
+volume": a phone or a speaker with its own volume buttons often says false.
 
 Spotify's error object documents only QUOTA_EXCEEDED as a reason code now, so the player errors
 below are mapped from what the API is known to send, and the live test (#117) checks them:
@@ -69,6 +73,8 @@ class Device:
     """One Spotify Connect device, such as the Spotify app on this PC.
 
     id can be None: Spotify says so for some devices, and those can't be picked by ID.
+    volume_percent is None when Spotify doesn't say how loud the device is, and supports_volume
+    says whether set_volume() can change it.
     """
 
     id: str | None = field(repr=False)
@@ -76,6 +82,8 @@ class Device:
     type: str
     is_active: bool
     is_restricted: bool
+    volume_percent: int | None = None
+    supports_volume: bool = False
 
 
 @dataclass(frozen=True)
@@ -261,6 +269,18 @@ def seek(client: SpotifyClient, position_ms: int, device_id: str | None = None) 
     _command(client, "PUT", "/me/player/seek", params=params)
 
 
+def set_volume(client: SpotifyClient, percent: int, device_id: str | None = None) -> None:
+    """Set the device's volume, 0 (silent) to 100 (PUT /me/player/volume).
+
+    A 429 is not waited out: by then the user has let go of the slider or moved it on, and the
+    caller sends the newest volume instead of an old one.
+    """
+    if not _is_volume(percent):
+        raise ValueError("A volume is a whole number from 0 to 100.")
+    params = {"volume_percent": str(percent), **_device_param(device_id)}
+    _command(client, "PUT", "/me/player/volume", params=params, wait_on_429=False)
+
+
 def next_track(client: SpotifyClient, device_id: str | None = None) -> None:
     _command(client, "POST", "/me/player/next", params=_device_param(device_id))
 
@@ -323,12 +343,15 @@ def _device(entry: Any) -> Device | None:
     if not isinstance(entry, dict):
         return None
     device_id = entry.get("id")
+    volume = entry.get("volume_percent")
     return Device(
         id=device_id if isinstance(device_id, str) and _DEVICE_ID.fullmatch(device_id) else None,
         name=_text(entry.get("name")) or "Unnamed device",
         type=_text(entry.get("type")) or "Unknown",
         is_active=entry.get("is_active") is True,
         is_restricted=entry.get("is_restricted") is True,
+        volume_percent=volume if _is_volume(volume) else None,
+        supports_volume=entry.get("supports_volume") is True,
     )
 
 
@@ -370,6 +393,10 @@ _ANY_CONTEXT_URI = re.compile(r"spotify:(playlist|album|artist|show|collection):
 
 def _text(value: Any) -> str | None:
     return clean_text(value, MAX_TEXT_LENGTH) if isinstance(value, str) else None
+
+
+def _is_volume(value: Any) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 100
 
 
 def _is_count(value: Any) -> TypeGuard[int]:
