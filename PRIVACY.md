@@ -4,7 +4,7 @@ FairShuffle runs on your PC and talks to Spotify, plus GitHub to look for update
 
 ## What FairShuffle sends to Spotify
 
-Everything goes over HTTPS to `accounts.spotify.com` (signing in) and `api.spotify.com` (the Web API), through the Spotify developer app **you** registered, so Spotify sees your own app's Client ID. FairShuffle asks for these permissions when you sign in:
+Everything goes over HTTPS to `accounts.spotify.com` (signing in) and `api.spotify.com` (the Web API), through the Spotify developer app **you** registered, so Spotify sees your own app's Client ID. Playlist cover pictures come from Spotify's image servers (`scdn.co` and `spotifycdn.com`) without your sign-in. FairShuffle asks for these permissions when you sign in:
 
 | Permission | Why |
 |------------|-----|

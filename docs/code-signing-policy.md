@@ -1,6 +1,6 @@
 # Code signing policy
 
-FairShuffle's Windows installer and `FairShuffle.exe` are not code signed yet. We have applied to SignPath Foundation for free open source code signing (decision V1-27). Until a signed release is out, Windows' Smart App Control blocks FairShuffle (see [Windows blocks FairShuffle](how-to-use.md)), and SmartScreen asks before it runs.
+FairShuffle's Windows installer and `FairShuffle.exe` are not code signed yet. We are applying to SignPath Foundation for free open source code signing (decision V1-27). Until a signed release is out, Windows' Smart App Control blocks FairShuffle (see [Windows blocks FairShuffle](how-to-use.md)), and SmartScreen asks before it runs.
 
 Once the application is approved, this page will read:
 
@@ -24,8 +24,8 @@ FairShuffle has one maintainer, who holds every role:
 | Committers and reviewers | [derekburnz](https://github.com/derekburnz) |
 | Approvers | [derekburnz](https://github.com/derekburnz) |
 
-Every change reaches `main` through a reviewed pull request with Windows CI, a secret scan and a security review. Each release is signed only after the approver confirms it in SignPath. Everyone in these roles uses multi-factor authentication on GitHub and SignPath.
+Every change reaches `main` through a reviewed pull request with Windows CI, a secret scan and a security review. Once signing is set up, each release will be signed only after the approver confirms it in SignPath, and everyone in these roles uses multi-factor authentication on GitHub and SignPath.
 
 ## Privacy policy
 
-FairShuffle has no server, analytics or telemetry. It connects to Spotify only to do what the user asks, and to GitHub's public API once a day to look for updates. That request carries no sign-in and nothing about the user, and the user can turn it off in Settings. The details are in the [privacy note](../PRIVACY.md).
+FairShuffle has no server, analytics or telemetry. It connects to Spotify only to do what the user asks, including cover pictures from Spotify's image servers. It asks GitHub's public API for a newer FairShuffle when the user opens it, about once a day while it runs and whenever the user asks. That request carries no sign-in and nothing about the user beyond the app's version and, as with any web request, the IP address. The automatic checks can be turned off in Settings. **Update now** downloads the installer from GitHub. The details are in the [privacy note](../PRIVACY.md).
