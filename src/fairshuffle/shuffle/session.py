@@ -366,8 +366,10 @@ def _still_queued(client: SpotifyClient, session: Session) -> tuple[tuple[str, .
     - anything less clear keeps every song (one the user picked in the playlist leaves its
       queued copy). A song forgotten while still queued would be replaced by one more that
       can't come out again; one kept too many only leaves the queue a song short for a while.
-    When the list can't be read, the song on counts as reached through the queue
-    (_heard_through()).
+    When the list can't be read, only the next of ours coming on is taken as heard
+    (_heard_through()). Two Clear queues in a row before a refilled song comes on leave the queue
+    empty until one of the remembered songs plays (a stall, not growth), as does a Clear queue
+    that Spotify lists wrapped round to the playlist's start.
     """
     queued = session.queued
     song = session.waiting_on
@@ -403,13 +405,12 @@ def _playlist_run(uris: Sequence[str | None], original: Sequence[str | None]) ->
 
 
 def _heard_through(queued: Sequence[str], song: str | None) -> list[str]:
-    """Without Spotify's queue to go by: take the song on as reached through the queue, so it
-    and any queued before it are done. Wrong only when the user picked that very song in the
-    playlist: then Spotify's queued copy plays later, untracked, and the queue holds one more
-    than QUEUE_AHEAD until it has played."""
-    if song not in queued:
-        return list(queued)
-    return list(queued[queued.index(song) + 1 :])
+    """Without Spotify's queue to go by: only the next of ours coming on counts as reached through
+    the queue. Any other song keeps them all, since forgetting one still queued would queue one
+    more that can't come out again; at worst the queue runs short until the list can be read."""
+    if queued and song == queued[0]:
+        return list(queued[1:])
+    return list(queued)
 
 
 def look(state: player.PlaybackState | None, session: Session | None) -> Look:

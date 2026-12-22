@@ -454,7 +454,7 @@ def test_songs_the_user_queued_ahead_of_ours_never_make_it_queue_more_and_more(
     assert len(session.queued) == AHEAD
 
 
-def test_without_spotifys_queue_the_song_on_counts_as_heard_through_it(
+def test_without_spotifys_queue_a_skip_keeps_them_all_and_queues_nothing_more(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session = start(client)
@@ -469,8 +469,13 @@ def test_without_spotifys_queue_the_song_on_counts_as_heard_through_it(
     session = true_shuffle.adopt(session, seen.song)
     session = true_shuffle.top_up(client, session, check_queue=True)
 
+    assert session.queued == tuple(queued_now())  # can't tell a skip from a pick: keep them
+    assert app.queue == expected_order()[2:AHEAD]  # so nothing more goes in for now
+
+    monkeypatch.undo()  # once the list can be read again, it catches up
+    session = play_next(client, app, session)
     assert session.queued == tuple(app.queue)
-    assert app.queue == expected_order()[2 : AHEAD + 2]
+    assert app.queue == expected_order()[3 : AHEAD + 3]
 
 
 def test_a_refused_queue_hands_everything_over_later(
