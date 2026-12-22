@@ -19,6 +19,9 @@ needs the user's say (fast mode would drop local files, P4-2, or a fast Undo wou
 added since) or may have left the playlist changed, a dialog asks; otherwise the line underneath
 says how it went. The "Keep date added (slower)" box above the buttons picks keep-order mode and
 is remembered (P4-4).
+
+Opening the window also looks for a newer FairShuffle; when one is out, a banner at the top says
+so until it is installed (V1-15).
 """
 
 from __future__ import annotations
@@ -81,6 +84,7 @@ from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController
 from fairshuffle.ui.spotify_logo import logo_pixmap
 from fairshuffle.ui.switch import ToggleSwitch
 from fairshuffle.ui.true_shuffle import ToggleState, ToggleStatus, TrueShuffleController
+from fairshuffle.ui.updates import UpdateBanner, UpdateController
 
 WINDOW_SIZE = QSize(440, 600)  # taller since V1-3: two-line rows with covers
 ROW_HEIGHT = 56  # two lines of text beside a 40-pixel cover (V1-3)
@@ -388,6 +392,7 @@ class PlaylistPicker(QWidget):
         now_playing: NowPlayingController | None = None,
         now_playing_panel: NowPlayingPanel | None = None,
         check_for_updates: Callable[[], None] | None = None,
+        updates: UpdateController | None = None,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self._account = account
@@ -515,6 +520,12 @@ class PlaylistPicker(QWidget):
         layout = self.column = QVBoxLayout()  # everything but the now playing panel
         layout.setContentsMargins(16, 12, 16, 16)
         layout.setSpacing(10)
+        # Says a newer FairShuffle is out, above everything else, until it is installed (V1-15).
+        self._updates = updates
+        self.update_banner: UpdateBanner | None = None
+        if updates is not None and check_for_updates is not None:
+            self.update_banner = UpdateBanner(updates, check_for_updates, self)
+            layout.addWidget(self.update_banner)
         if self.true_shuffle is not None:
             layout.addWidget(self.true_shuffle)
         layout.addLayout(heading_row)
@@ -593,12 +604,15 @@ class PlaylistPicker(QWidget):
             self.now_playing_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
 
     def open(self) -> None:
-        """Show the window in front, with focus in the search box, and load the list if needed."""
+        """Show the window in front, with focus in the search box, load the list if needed and
+        look for a newer FairShuffle."""
         self.show()
         self.raise_()
         self.activateWindow()
         self.search.setFocus()
         self._playlists.load_if_needed()
+        if self._updates is not None:
+            self._updates.check_on_open()
 
     def show_account_status(self, status: AccountStatus) -> None:
         if self.true_shuffle is not None:  # True Shuffle needs a sign-in, as in the tray menu

@@ -235,7 +235,10 @@ class TrayIcon(QSystemTrayIcon):
         self._update_window.open()
 
     def show_update_found(self, latest: Release) -> None:
-        """The daily check found a newer FairShuffle: say so once; a click opens the window."""
+        """A quiet check found a newer FairShuffle: say so once; a click opens the window. With
+        the picker on screen its banner already says it (V1-15)."""
+        if self._picker is not None and self._picker.isVisible():
+            return
         self._notify(
             f"FairShuffle {latest.version} is available",
             UPDATE_TIP,
@@ -272,6 +275,7 @@ class TrayIcon(QSystemTrayIcon):
                 true_shuffle=self._true_shuffle,
                 now_playing=self._now_playing,
                 check_for_updates=self.show_updates if self._updates is not None else None,
+                updates=self._updates,
             )
         self._picker.open()
 

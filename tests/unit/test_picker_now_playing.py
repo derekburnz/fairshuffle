@@ -16,6 +16,8 @@ from fairshuffle.ui.now_playing import PANEL_WIDTH, NowPlayingController
 from fairshuffle.ui.picker import PANEL_GAP, WINDOW_SIZE, PlaylistPicker
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import ShuffleController
+from fairshuffle.ui.updates import UpdateController
+from fairshuffle.update.release import CheckResult, Release
 
 
 @pytest.fixture
@@ -142,3 +144,29 @@ def test_without_updates_there_is_only_the_version(qtbot: QtBot, account: FakeAc
 
     assert window.updates_button is None
     assert window.version_label.text() == f"FairShuffle {__version__}"
+
+
+def test_opening_the_picker_looks_for_an_update_and_the_banner_opens_it(
+    qtbot: QtBot, account: FakeAccount
+) -> None:
+    new = Release("9.9.9", "https://github.com/x", "https://github.com/x.exe", 1, None, None)
+    updates = UpdateController(lambda: None, checker=lambda: CheckResult("1.0.1", new))
+    opened: list[bool] = []
+    window = PlaylistPicker(
+        account,  # type: ignore[arg-type]
+        PlaylistController(account, runner=HeldJobs()),  # type: ignore[arg-type]
+        ShuffleController(account, runner=HeldJobs()),  # type: ignore[arg-type]
+        check_for_updates=lambda: opened.append(True),
+        updates=updates,
+    )
+    qtbot.addWidget(window)
+    banner = window.update_banner
+    assert banner is not None and banner.isHidden()
+
+    window.open()
+
+    qtbot.waitUntil(banner.isVisible)
+    assert banner.y() < window.heading.y()  # above the playlists
+    banner.button.click()
+    assert opened == [True]
+    window.hide()

@@ -32,7 +32,7 @@ Prefer not to install? The release also has a portable zip: unzip it anywhere yo
 
 | The picker during a shuffle | Settings | The tray menu |
 |---|---|---|
-| ![The picker shuffling Road Trip, 31 of 59 steps, about 10 seconds left](docs/screenshots/picker-progress.png) | ![The Settings window with Start with Windows, Keep date added and Check for updates once a day](docs/screenshots/settings-window.png) | ![The tray menu: Sign out, Shuffle a playlist, Settings, Check for updates, About and Quit](docs/screenshots/tray-menu.png) |
+| ![The picker shuffling Road Trip, 31 of 59 steps, about 10 seconds left](docs/screenshots/picker-progress.png) | ![The Settings window with Start with Windows, Keep date added and Check for updates automatically](docs/screenshots/settings-window.png) | ![The tray menu: Sign out, Shuffle a playlist, Settings, Check for updates, About and Quit](docs/screenshots/tray-menu.png) |
 
 ## Using FairShuffle
 
@@ -83,11 +83,11 @@ The order is sent to Spotify as a list of songs to play, so nothing is added to 
 
 When you start FairShuffle yourself, from the Start menu, a desktop icon or the installer's last page, it opens the playlist picker as soon as your sign-in is ready; starting it again while it runs brings the picker back. Closing the picker leaves FairShuffle in the tray.
 
-Pick **Settings** in the tray menu. **Start FairShuffle when I sign in to Windows** puts FairShuffle quietly in the tray each time you sign in, without opening the picker (off by default; only the built FairShuffle.exe can do this, and Windows' own Settings > Apps > Startup page shows the same switch). **Keep date added when shuffling** picks the slower keep-order mode for **Shuffle**. **Check for updates once a day** (on by default) lets FairShuffle tell you when a new version is out. Changes apply as soon as you tick a box.
+Pick **Settings** in the tray menu. **Start FairShuffle when I sign in to Windows** puts FairShuffle quietly in the tray each time you sign in, without opening the picker (off by default; only the built FairShuffle.exe can do this, and Windows' own Settings > Apps > Startup page shows the same switch). **Keep date added when shuffling** picks the slower keep-order mode for **Shuffle**. **Check for updates automatically** (on by default) lets FairShuffle look for a new version when you open it and once a day, and tell you when one is out. Changes apply as soon as you tick a box.
 
 ### Updates
 
-Pick **Check for updates** in the tray menu, or click it at the foot of the picker beside the version number, at any time. When a newer FairShuffle is out, **Update now** downloads the installer from the GitHub release, checks its SHA-256 checksum, closes FairShuffle, installs the new version over the old one and opens it again; your sign-in and settings stay. The daily check shows a notification instead; click it to open the same window. A portable zip copy, or a run from source, can't update itself and gets **Open download page** instead. FairShuffle 1.0.1 and older don't have the button, so install the first version that does by hand once.
+Pick **Check for updates** in the tray menu, or click it at the foot of the picker beside the version number, at any time. When a newer FairShuffle is out, **Update now** downloads the installer from the GitHub release, checks its SHA-256 checksum, closes FairShuffle, installs the new version over the old one and opens it again; your sign-in and settings stay. FairShuffle also looks by itself each time you open it. While a newer version is out, a banner at the top of the picker says so and **Get update** opens the same window; when the picker is closed, a check in the background shows a notification you can click instead. A portable zip copy, or a run from source, can't update itself and gets **Open download page** instead. FairShuffle 1.0.1 and older don't have the button, so install the first version that does by hand once.
 
 ![The update window: FairShuffle 1.1.0 is available, with What's new, Update now and Close](docs/screenshots/update-window.png)
 

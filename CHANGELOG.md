@@ -4,6 +4,10 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Changed
+
+- FairShuffle looks for a newer version every time you open it, not only once a day, and while one is out a banner at the top of the picker says so with a **Get update** button. Before, an update published after that day's check stayed unseen until the next one, and then showed only as a brief notification. The Settings box is now called **Check for updates automatically** (V1-15).
+
 ## [1.2.0] - 2026-12-20
 
 A now playing panel in the picker, Check for updates beside the version number, and the picker opening when you start FairShuffle. The first release that 1.1.0 can install from inside the app (V1-14).
