@@ -29,6 +29,7 @@ from fairshuffle.storage.startup import BACKGROUND, StartWithWindows
 from fairshuffle.ui.account import AccountController
 from fairshuffle.ui.icons import app_icon
 from fairshuffle.ui.now_playing import NowPlayingController
+from fairshuffle.ui.play import PlayController
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import ShuffleController
 from fairshuffle.ui.theme import ThemeController
@@ -250,13 +251,15 @@ def run() -> int:
         return 1
     account = AccountController()
     shuffles = ShuffleController(account)
-    # In this order: a shuffle stops before the account closes its connection, and the
+    true_shuffle = TrueShuffleController(account)
+    play = PlayController(account, true_shuffle)  # the Play button on each playlist (V1-19)
+    # In this order: a shuffle and a Play stop before the account closes its connection, and the
     # account's jobs wrap up before the lock lets a new copy start.
     app.aboutToQuit.connect(shuffles.shutdown)
+    app.aboutToQuit.connect(play.shutdown)
     app.aboutToQuit.connect(account.shutdown)
     app.aboutToQuit.connect(instance.release)
     playlists = PlaylistController(account)
-    true_shuffle = TrueShuffleController(account)
     now_playing = NowPlayingController(account)  # reads Spotify only while its panel shows
     updates = UpdateController(app.quit, busy=lambda: shuffles.running is not None)
     app.aboutToQuit.connect(updates.shutdown)
@@ -269,6 +272,7 @@ def run() -> int:
         updates=updates,
         now_playing=now_playing,
         theme=theme,
+        play=play,
     )
     instance.activation_requested.connect(tray.show_on_launch)
     tray.show()

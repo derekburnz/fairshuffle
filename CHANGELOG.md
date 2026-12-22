@@ -6,6 +6,7 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ### Added
 
+- A round **Play** button on every playlist in the picker plays it in Spotify, so you no longer have to open Spotify and press play there. If Spotify isn't running, FairShuffle starts it in the background with its window off the taskbar. With True Shuffle on, a fair random order plays from the very first song; with it off, the playlist plays from track 1 with Spotify's shuffle off. Enter in the list does the same for the selected playlist. Needs Spotify Premium (V1-19).
 - A button at the top of the picker, beside **Now playing**, switches FairShuffle between light and dark mode: a sun in dark mode, a moon in light mode. **Theme** in Settings has the same choice plus **Same as Windows**, which stays the default. FairShuffle remembers it, and the tray icon keeps matching the taskbar (V1-18).
 
 ### Fixed

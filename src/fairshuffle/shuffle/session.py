@@ -18,6 +18,10 @@ If the song changes first (the user pressed Next, or the hand over came a moment
 song plays out instead: adopt(). Like a make-before-break cutover, the old path carries traffic
 until the new one takes over at a clean boundary.
 
+The picker's Play button (V1-19) is a fresh start with no song to protect, so there the fair
+order begins with the first song: deal_fresh() deals the whole playlist and play_fresh() plays
+it at once.
+
 While True Shuffle is on, look() sorts what Spotify plays into what to do next: our order is on,
 the song before the hand over is still playing out, the user started a playlist (the toggle
 deals a fresh order for it, V1-6), or something else is on and there is nothing to do.
@@ -39,6 +43,7 @@ Song URIs, playlist IDs and device names are the user's data: counts only in the
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 from collections.abc import Callable, Sequence
@@ -50,7 +55,7 @@ from fairshuffle.shuffle.engine import shuffled
 from fairshuffle.shuffle.planner import writable_uris
 from fairshuffle.spotify import player
 from fairshuffle.spotify.client import SpotifyClient
-from fairshuffle.spotify.errors import NotOwner, SpotifyError
+from fairshuffle.spotify.errors import NoActiveDevice, NotOwner, PlayerRefused, SpotifyError
 from fairshuffle.spotify.playlists import read_playlist_items
 
 # Spotify doesn't document a limit. The live test on "Shuffle Test" (#117, run 4, 2026-12-18)
@@ -85,6 +90,9 @@ NOT_YOURS = (
 ONLY_LOCAL = (
     "This playlist has no songs FairShuffle can play. Local files can't be played this way."
 )
+
+
+NO_SONGS = "This playlist has no songs yet."
 
 
 @dataclass(frozen=True)
@@ -170,6 +178,69 @@ def start(
         session.left_for_later,
     )
     return session
+
+
+def deal_fresh(
+    client: SpotifyClient,
+    playlist_id: str,
+    rng: Random | None = None,
+    previous: Session | None = None,
+) -> Session:
+    """Deal a fair order for a whole playlist that isn't playing yet, for play_fresh(). Only reads,
+    so NothingToPlay or another SpotifyError leaves playback as it was. previous is the session
+    this one follows, whose record of Spotify's own shuffle setting carries over."""
+    try:
+        items = read_playlist_items(client, playlist_id)
+    except NotOwner:
+        raise NothingToPlay(NOT_YOURS, playlist_id) from None
+    playable = writable_uris(items)
+    if not playable:
+        raise NothingToPlay(ONLY_LOCAL if items else NO_SONGS, playlist_id)
+    order = _deal(playable, None, rng)[:MAX_SONGS]
+    return Session(
+        source_id=playlist_id,
+        order=tuple(order),
+        original=tuple(item.uri for item in items),
+        skipped=len(items) - len(playable),
+        left_for_later=len(playable) - len(order),
+        shuffle_was_on=previous.shuffle_was_on if previous is not None else False,
+        device_id=None,
+    )
+
+
+def play_fresh(
+    client: SpotifyClient,
+    session: Session,
+    device_id: str | None,
+    sleep: Callable[[float], None] = time.sleep,
+    keep_shuffle_record: bool = False,
+    waits: Sequence[float] = CHECK_WAITS,
+) -> Session:
+    """Play a session from deal_fresh() on a device now, from its first song, and read back until
+    Spotify agrees. keep_shuffle_record says shuffle_was_on already holds the setting from before
+    True Shuffle. NoActiveDevice when the device isn't taking commands yet: nothing has played, so
+    it is safe to call again."""
+    state = player.playback_state(client)
+    was_on = state is not None and state.shuffle
+    if not keep_shuffle_record:
+        session = replace(session, shuffle_was_on=was_on)
+    session = replace(session, device_id=device_id)
+    shuffle_off(client, state, device_id)
+    landed = _play_and_confirm(client, session, sleep, waits=waits)
+    log.info("True shuffle played fresh: %d songs, confirmed %s", len(session.order), landed)
+    return replace(session, handed_over=True, confirmed=landed)
+
+
+def shuffle_off(
+    client: SpotifyClient, state: player.PlaybackState | None, device_id: str | None
+) -> None:
+    """Turn Spotify's shuffle off before a play, unless it is known to be off. Best effort: an
+    idle device may refuse it until something plays, and the read-back after the play sends it
+    again."""
+    if state is not None and not state.shuffle:
+        return
+    with contextlib.suppress(NoActiveDevice, PlayerRefused):
+        player.set_shuffle(client, False, device_id)
 
 
 def look(state: player.PlaybackState | None, session: Session | None) -> Look:
@@ -361,6 +432,7 @@ def _play_and_confirm(
     session: Session,
     sleep: Callable[[float], None],
     still_wanted: Callable[[], bool] = lambda: True,
+    waits: Sequence[float] = CHECK_WAITS,
 ) -> bool:
     """Play our song list from its first song, then read back until Spotify agrees: shuffle
     off and our first song on. Each read waits a moment first, so a read that still shows the
@@ -370,7 +442,7 @@ def _play_and_confirm(
     songs = list(session.order)
     player.play(client, uris=songs, device_id=device_id)
     for check in range(CHECKS):
-        sleep(CHECK_WAITS[min(check, len(CHECK_WAITS) - 1)])
+        sleep(waits[min(check, len(waits) - 1)])
         state = player.playback_state(client)
         if state is not None and _first_song_on(state, session):
             return True

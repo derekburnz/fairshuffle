@@ -20,6 +20,10 @@ added since) or may have left the playlist changed, a dialog asks; otherwise the
 says how it went. The "Keep date added (slower)" box above the buttons picks keep-order mode and
 is remembered (P4-4).
 
+Each row ends in a Play button (V1-19) that plays the playlist in the Spotify app, starting
+Spotify in the background when it isn't running; Enter in the list does the same for the selected
+playlist. The line underneath says how it goes.
+
 Opening the window also looks for a newer FairShuffle; when one is out, a banner at the top says
 so until it is installed (V1-15).
 """
@@ -34,19 +38,27 @@ from PySide6.QtCore import (
     QEvent,
     QModelIndex,
     QPersistentModelIndex,
+    QPoint,
+    QPointF,
+    QRect,
     QRectF,
     QSize,
     QSortFilterProxyModel,
+    Signal,
 )
 from PySide6.QtGui import (
     QColor,
     QFont,
     QFontMetrics,
+    QHelpEvent,
     QImage,
     QKeyEvent,
+    QMouseEvent,
     QPainter,
     QPainterPath,
     QPalette,
+    QPen,
+    QPolygonF,
     QStandardItem,
     QStandardItemModel,
     Qt,
@@ -66,6 +78,7 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -79,6 +92,7 @@ from fairshuffle.ui.account import AccountController, AccountState, AccountStatu
 from fairshuffle.ui.covers import CoverLoader
 from fairshuffle.ui.links import Opener, open_in_spotify
 from fairshuffle.ui.now_playing import PANEL_WIDTH, NowPlayingController, NowPlayingPanel
+from fairshuffle.ui.play import PlayController, PlayFinished
 from fairshuffle.ui.playlists import PlaylistController, PlaylistsState, PlaylistsStatus
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController
 from fairshuffle.ui.spotify_logo import logo_pixmap
@@ -142,6 +156,9 @@ TO_LIGHT = "Switch to light mode"
 TO_DARK = "Switch to dark mode"
 THEME_TIP = "Settings can also match Windows."
 THEME_ICON = QSize(16, 16)
+PLAY_BUTTON = 32  # pixels: the round Play button at the end of each row (V1-19)
+PLAY_TIP = "Play this playlist. Spotify starts in the background if it isn't open."
+PLAY_HINT = "Press Enter to play it in Spotify"  # said by a screen reader after the row's name
 PANEL_GAP = 1  # the line between the list and the now playing panel
 
 
@@ -208,6 +225,18 @@ def time_left(progress: Progress, now: float) -> str:
     return f"about {minutes} minute{'' if minutes == 1 else 's'} left"
 
 
+def starting_text(playlist: Playlist) -> str:
+    return f"Starting {quoted(playlist.name or UNTITLED)} in Spotify\u2026"
+
+
+def played_text(finished: PlayFinished) -> str:
+    """How a press of Play ended, for the line under the list."""
+    if finished.message is not None:
+        return finished.message
+    how = " in a fair random order" if finished.fair else " from track 1"
+    return f"Playing {quoted(finished.playlist.name or UNTITLED)}{how}."
+
+
 def finished_text(finished: Finished) -> str:
     """How a run ended, for the line under the list."""
     outcome = finished.outcome
@@ -243,13 +272,62 @@ class PlaylistRowDelegate(QStyledItemDelegate):
 
     A cover is asked for only when its row is drawn, so only the rows on screen download theirs.
     Until it arrives, or when the playlist has none, a plain rounded square holds its place.
+
+    With show_play set the row ends in a round Play button (V1-19). It is drawn rather than being
+    a widget, so a list of thousands of rows stays light; a click on it sends play_clicked.
     """
 
     MARGIN = 12
+    play_clicked = Signal(str)  # the playlist's Spotify ID
 
     def __init__(self, covers: CoverLoader | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._covers = covers
+        self.show_play = False
+        self.play_enabled = True
+        self.hovered: str | None = None  # the playlist whose Play button is under the mouse
+        self._pressed: str | None = None
+
+    def play_rect(self, row: QRect) -> QRect:
+        """Where the Play button sits in a row."""
+        left = row.right() - self.MARGIN - PLAY_BUTTON + 1
+        return QRect(left, row.top() + (row.height() - PLAY_BUTTON) // 2, PLAY_BUTTON, PLAY_BUTTON)
+
+    def on_play(self, row: QRect, position: QPoint) -> bool:
+        return self.show_play and self.play_rect(row).contains(position)
+
+    def editorEvent(
+        self,
+        event: QEvent,
+        model: QAbstractItemModel,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> bool:
+        """A click counts when it is pressed and let go on the same Play button."""
+        if isinstance(event, QMouseEvent) and event.button() is Qt.MouseButton.LeftButton:
+            playlist_id = index.data(ID_ROLE)
+            on_play = self.on_play(option.rect, event.position().toPoint())
+            if event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+                self._pressed = playlist_id if on_play else None
+            elif event.type() == QEvent.Type.MouseButtonRelease:
+                pressed, self._pressed = self._pressed, None
+                if on_play and pressed == playlist_id and self.play_enabled:
+                    self.play_clicked.emit(playlist_id)
+                    return True
+        return super().editorEvent(event, model, option, index)
+
+    def helpEvent(
+        self,
+        event: QHelpEvent,
+        view: QAbstractItemView,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> bool:
+        """Over the Play button the tooltip says what it does instead of the playlist's name."""
+        if index.isValid() and self.on_play(option.rect, event.pos()):
+            QToolTip.showText(event.globalPos(), PLAY_TIP, view, self.play_rect(option.rect))
+            return True
+        return super().helpEvent(event, view, option, index)
 
     def sizeHint(
         self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
@@ -279,6 +357,11 @@ class PlaylistRowDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         roles = option.palette.ColorRole
         colour = option.palette.color(roles.HighlightedText if selected else roles.Text)
+        if self.show_play:
+            hovered = self.play_enabled and index.data(ID_ROLE) == self.hovered
+            button = self.play_rect(option.rect)
+            self._draw_play(painter, button, colour, option.palette, hovered)
+            rect.setRight(button.left() - self.MARGIN)
         name_font = QFont(option.font)
         name_font.setWeight(QFont.Weight.DemiBold)
         count_font = QFont(option.font)
@@ -301,6 +384,41 @@ class PlaylistRowDelegate(QStyledItemDelegate):
             painter.setFont(count_font)
             count_rect = rect.adjusted(0, middle - rect.top() + 2, 0, 0)
             painter.drawText(count_rect, left | Qt.AlignmentFlag.AlignTop, count)
+        painter.restore()
+
+    def _draw_play(
+        self, painter: QPainter, button: QRect, colour: QColor, palette: QPalette, hovered: bool
+    ) -> None:
+        """A ring with a play triangle in the row's text colour, so it shows in light and dark;
+        filled with the accent colour under the mouse, and faint while it can't be used."""
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.play_enabled:
+            painter.setOpacity(0.35)
+        circle = QRectF(button).adjusted(1, 1, -1, -1)
+        sign = colour
+        if hovered:
+            fill = palette.color(QPalette.ColorRole.Accent)
+            sign = QColor("black" if fill.lightness() >= ACCENT_TEXT_SWITCH else "white")
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fill)
+        else:
+            painter.setPen(QPen(colour, 1.5))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(circle)
+        # Set a little to the right: a triangle's weight is towards its flat side.
+        centre, size = circle.center(), PLAY_BUTTON / 5
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(sign)
+        painter.drawPolygon(
+            QPolygonF(
+                [
+                    centre + QPointF(-size * 0.7, -size),
+                    centre + QPointF(-size * 0.7, size),
+                    centre + QPointF(size * 1.1, 0),
+                ]
+            )
+        )
         painter.restore()
 
     @staticmethod
@@ -402,6 +520,7 @@ class PlaylistPicker(QWidget):
         check_for_updates: Callable[[], None] | None = None,
         updates: UpdateController | None = None,
         theme: ThemeController | None = None,
+        play: PlayController | None = None,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self._account = account
@@ -441,7 +560,15 @@ class PlaylistPicker(QWidget):
 
         self.list = QListView()
         self.list.setModel(self.filtered)
-        self.list.setItemDelegate(PlaylistRowDelegate(self.covers, self.list))
+        self.rows = PlaylistRowDelegate(self.covers, self.list)
+        self.list.setItemDelegate(self.rows)
+        self._play = play
+        if play is not None:  # a Play button on every row (V1-19)
+            self.rows.show_play = True
+            self.rows.play_clicked.connect(self.play)
+            self.list.setMouseTracking(True)
+            self.list.installEventFilter(self)
+            self.list.viewport().installEventFilter(self)
         self.covers.cover_ready.connect(lambda _url: self.list.viewport().update())
         self.list.setUniformItemSizes(True)
         self.list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -590,6 +717,9 @@ class PlaylistPicker(QWidget):
         playlists.status_changed.connect(self.show_playlists)
         shuffles.running_changed.connect(self.show_running)
         shuffles.finished.connect(self.show_finished)
+        if play is not None:
+            play.starting_changed.connect(self.show_starting)
+            play.finished.connect(self.show_played)
         self.show_account_status(account.status)
         self.show_playlists(playlists.status)
 
@@ -777,8 +907,28 @@ class PlaylistPicker(QWidget):
     def open_in_spotify(self) -> None:
         """Open the selected playlist in Spotify, shuffled or not (V1-8)."""
         playlist = self.selected_playlist()
-        if playlist is not None and not self._open(playlist.id):
+        if playlist is None:
+            return
+        if self._play is not None:
+            self._play.show_spotify()
+        if not self._open(playlist.id):
             self._say("Couldn't open Spotify. Open the playlist there yourself.")
+
+    def play(self, playlist_id: str | None = None) -> None:
+        """Play a playlist in Spotify: the one whose Play button was clicked, or the selected one
+        (Enter in the list). Not mid-run, when its order is half written."""
+        wanted = self.selected_playlist_id() if playlist_id is None else playlist_id
+        playlist = next((item for item in self._shown_playlists if item.id == wanted), None)
+        if self._play is not None and playlist is not None and self.rows.play_enabled:
+            self._play.play(playlist)
+
+    def show_starting(self, playlist: Playlist | None) -> None:
+        if playlist is not None:
+            self._say(starting_text(playlist))
+        self._update_buttons()
+
+    def show_played(self, finished: PlayFinished) -> None:
+        self._say(played_text(finished))
 
     def _bring_forward(self) -> None:
         self.show()
@@ -819,6 +969,10 @@ class PlaylistPicker(QWidget):
             self.updates_button.setVisible(True)
         # Any playlist opens in Spotify, but not mid-run, when its order is half written.
         self.open_button.setEnabled(ready)
+        can_play = signed_in and not running and (self._play is None or self._play.starting is None)
+        if can_play != self.rows.play_enabled:
+            self.rows.play_enabled = can_play
+            self.list.viewport().update()
         loading = self._playlists.status.state is PlaylistsState.LOADING
         self.refresh_button.setEnabled(not loading and not running)
 
@@ -831,6 +985,8 @@ class PlaylistPicker(QWidget):
         running = self._shuffles.running
         if running is not None:
             self.status_label.setText(running_text(running))  # the run's progress comes first
+        elif self._play is not None and self._play.starting is not None:
+            self.status_label.setText(starting_text(self._play.starting))
         elif status.state is PlaylistsState.LOADING:
             self.status_label.setText("Loading your playlists…")
         elif status.state is PlaylistsState.FAILED:
@@ -886,6 +1042,8 @@ class PlaylistPicker(QWidget):
             tooltip = f"{name}\n{count}" if count else name
             row.setToolTip(Qt.convertFromPlainText(tooltip, Qt.WhiteSpaceMode.WhiteSpaceNormal))
             row.setData(f"{name}, {count}" if count else name, Qt.ItemDataRole.AccessibleTextRole)
+            if self._play is not None:
+                row.setData(PLAY_HINT, Qt.ItemDataRole.AccessibleDescriptionRole)
             rows.append(row)
         if rows:
             self.model.invisibleRootItem().appendRows(rows)  # one update for thousands of rows
@@ -909,7 +1067,8 @@ class PlaylistPicker(QWidget):
             self.list.setCurrentIndex(model.index(0, 0))
 
     def eventFilter(self, watched: object, event: object) -> bool:
-        """Down in the search box moves into the list, as in Windows' own search boxes."""
+        """Down in the search box moves into the list, as in Windows' own search boxes. Enter in
+        the list plays the selected playlist, and the mouse lights up the Play button it is on."""
         if (
             watched is self.search
             and isinstance(event, QKeyEvent)
@@ -921,7 +1080,29 @@ class PlaylistPicker(QWidget):
             if not self.list.currentIndex().isValid():
                 self.list.setCurrentIndex(self.filtered.index(0, 0))
             return True
+        if self._play is not None and isinstance(event, QEvent):
+            if watched is self.list and isinstance(event, QKeyEvent):
+                enter = event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                if enter and event.type() == QEvent.Type.KeyPress:
+                    if not event.isAutoRepeat():
+                        self.play()
+                    return True
+            elif watched is self.list.viewport():
+                if event.type() == QEvent.Type.MouseMove and isinstance(event, QMouseEvent):
+                    self._hover_play(event.position().toPoint())
+                elif event.type() == QEvent.Type.Leave:
+                    self._hover_play(None)
         return super().eventFilter(watched, event)  # type: ignore[arg-type]
+
+    def _hover_play(self, position: QPoint | None) -> None:
+        hovered = None
+        if position is not None:
+            index = self.list.indexAt(position)
+            if index.isValid() and self.rows.on_play(self.list.visualRect(index), position):
+                hovered = index.data(ID_ROLE)
+        if hovered != self.rows.hovered:
+            self.rows.hovered = hovered
+            self.list.viewport().update()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Escape:

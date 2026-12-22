@@ -126,6 +126,35 @@ class TrueShuffleController(QObject):
         and while it waits for one of the user's playlists."""
         return self._session
 
+    @property
+    def on(self) -> bool:
+        return self._status.state in (ToggleState.STARTING, ToggleState.ON)
+
+    @property
+    def turning_off(self) -> bool:
+        return self._status.state is ToggleState.STOPPING
+
+    def pause_for_play(self) -> None:
+        """The picker's Play button (V1-19) is about to play a fresh fair order: stop looking and
+        drop any hand over under way, so nothing sends the old order after the new one. The
+        switch can't be flipped until resume_after_play()."""
+        self._generation += 1
+        self._stop_timers()
+        self._busy = False
+        self._passed_over = None
+        self._set(ToggleStatus(ToggleState.STARTING))
+
+    def resume_after_play(self, session: true_shuffle.Session | None) -> None:
+        """Follow the order Play started, or carry on as before when it couldn't (None)."""
+        if self._status.state is not ToggleState.STARTING:  # pragma: no cover  # signed out
+            return
+        if session is None:
+            self._on(ToggleStatus(ToggleState.ON))
+            return
+        self._session = session
+        self._set(ToggleStatus(ToggleState.ON))
+        self.watch_timer.start()  # not a look at once: Spotify's reads can lag the new order
+
     def toggle(self, on: bool) -> None:
         """Turn True Shuffle on or off. Ignored while a change is already under way."""
         if self._status.state in (ToggleState.STARTING, ToggleState.STOPPING):
