@@ -2,15 +2,17 @@
 
 **A true shuffle for Spotify, in your Windows system tray.**
 
+<p align="center">
+  <a href="https://github.com/derekburnz/fairshuffle/releases/download/v1.3.0/FairShuffle-1.3.0-setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-2ea44f?style=for-the-badge" alt="Download for Windows" height="64"></a>
+</p>
+
 Spotify's own shuffle is not a plain random shuffle, so the same songs keep coming up. FairShuffle gives your playlists a fair one: every order is equally likely.
 
 ![FairShuffle playing a playlist in order, then in a fair random order once True Shuffle is turned on, then shuffling the playlist itself](docs/screenshots/demo.gif)
 
-## Download
+## Install
 
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-2ea44f?style=for-the-badge)](https://github.com/derekburnz/fairshuffle/releases/download/v1.3.0/FairShuffle-1.3.0-setup.exe)
-
-Run it and FairShuffle opens. No admin rights needed.
+Press **Download for Windows** at the top, then run the file. FairShuffle opens when it's done. No admin rights needed.
 
 If Windows says "Windows protected your PC", pick **More info**, then **Run anyway**. The app isn't code signed yet.
 
