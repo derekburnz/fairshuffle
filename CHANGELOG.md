@@ -4,6 +4,10 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-22
+
+True Shuffle's Up next turns fair the moment it goes on, a much shorter README with a one-click download, and a new demo video.
+
 ### Added
 
 - Every release now also carries the installer as `FairShuffle-Setup.exe`, a name without the version, so one link always gets the newest one (#241).
