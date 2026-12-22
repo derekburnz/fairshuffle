@@ -21,6 +21,7 @@ from fairshuffle.ui.picker import PlaylistPicker
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.settings_window import START_FAILED, SettingsWindow
 from fairshuffle.ui.shuffle import ShuffleController
+from fairshuffle.ui.theme import ThemeController
 from fairshuffle.ui.updates import UpdateController
 
 EXE = Path("C:/Program Files/FairShuffle/FairShuffle.exe")
@@ -208,12 +209,14 @@ def test_every_settings_control_has_a_name_and_tab_order(
         StartWithWindows(EXE, FakeRegistry()),
         lambda: None,
         UpdateController(lambda: None),
+        ThemeController(),
     )
     qtbot.addWidget(window)
 
     stops = tab_stops(window)
 
     assert stops == [
+        window.theme_list,
         window.start_box,
         window.keep_box,
         window.updates_box,
@@ -221,6 +224,7 @@ def test_every_settings_control_has_a_name_and_tab_order(
         window.close_button,
     ]
     assert all(accessible_name(widget) for widget in stops)
+    assert window.theme_list.accessibleDescription()
     assert window.start_box.accessibleDescription()
     assert window.keep_box.accessibleDescription()
     assert window.updates_box.accessibleDescription()

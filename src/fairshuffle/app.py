@@ -31,6 +31,7 @@ from fairshuffle.ui.icons import app_icon
 from fairshuffle.ui.now_playing import NowPlayingController
 from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.shuffle import ShuffleController
+from fairshuffle.ui.theme import ThemeController
 from fairshuffle.ui.tray import TrayIcon
 from fairshuffle.ui.true_shuffle import TrueShuffleController
 from fairshuffle.ui.updates import UpdateController
@@ -237,6 +238,7 @@ def run() -> int:
         return 0  # FairShuffle is already running; that copy comes forward unless this was quiet
     log.info("FairShuffle %s starting", __version__)
     hold_running_mutex()  # an update's installer waits for this copy to quit (V1-4)
+    theme = ThemeController()  # before any window, so none opens in the other theme (V1-18)
     if not QSystemTrayIcon.isSystemTrayAvailable():
         log.error("The Windows notification area is not available; exiting")
         QMessageBox.critical(
@@ -266,6 +268,7 @@ def run() -> int:
         true_shuffle=true_shuffle,
         updates=updates,
         now_playing=now_playing,
+        theme=theme,
     )
     instance.activation_requested.connect(tray.show_on_launch)
     tray.show()
