@@ -341,19 +341,18 @@ class NowPlayingController(QObject):
         return waiting or self.volume_hold_timer.isActive()
 
     def _volume_sent(self, generation: int, result: object) -> None:
-        if generation != self._generation:
-            return
-        self._volume_sending = False
-        if isinstance(result, _Failed):
-            # Say why, drop what was waiting and read the real volume back for the slider.
-            self._volume_wanted = None
-            self.volume_hold_timer.stop()
-            self._set(_replace(self._status, message=result.message))
-            self.settle_timer.start()
-            return
-        self.volume_hold_timer.start()
-        if self._status.message is not None:
-            self._set(_replace(self._status, message=None))
+        self._volume_sending = False  # whichever sign-in sent it, it is back: the next may go
+        if generation == self._generation:
+            if isinstance(result, _Failed):
+                # Say why, drop what was waiting and read the real volume back for the slider.
+                self._volume_wanted = None
+                self.volume_hold_timer.stop()
+                self._set(_replace(self._status, message=result.message))
+                self.settle_timer.start()
+                return
+            self.volume_hold_timer.start()
+            if self._status.message is not None:
+                self._set(_replace(self._status, message=None))
         if self._volume_wanted is not None and not self.volume_timer.isActive():
             self._send_volume()
 
@@ -386,8 +385,9 @@ class NowPlayingController(QObject):
         self._generation += 1  # anything under way belongs to the old sign-in
         self._looking = False
         self.settle_timer.stop()
+        # A volume change still on its way keeps _volume_sending until it is back, so the next
+        # one can't overtake it even when the account only changed, not signed out.
         self._device_id = self._volume_wanted = None
-        self._volume_sending = False
         self.volume_timer.stop()
         self.volume_hold_timer.stop()
         signed_out = self._signed_out_status()

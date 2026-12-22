@@ -544,6 +544,28 @@ def test_a_sign_out_drops_a_volume_change_under_way(fake: FakePlayer, account: F
     assert jobs.jobs == []  # 60 is not sent for the account that signed out
 
 
+def test_a_change_of_account_never_lets_two_volumes_out_at_once(
+    fake: FakePlayer, account: FakeAccount
+) -> None:
+    playing(fake, account)
+    jobs = HeldJobs()
+    panel = controller(account, jobs)
+    panel.watch(True)
+    jobs.release()
+    panel.set_volume(30)  # on its way
+
+    account.status_changed.emit(account.status)  # the account reports again, still signed in
+    jobs.release(1)  # the look that follows shows the song again
+    panel.set_volume(60)
+    assert len(jobs.jobs) == 1  # 60 waits: 30 has not come back yet
+
+    jobs.release()
+    assert len(jobs.jobs) == 1  # now 60 goes
+    jobs.release()
+    assert volumes_sent(fake) == ["30", "60"]
+    assert fake.devices[0].volume_percent == 60
+
+
 # The panel -----------------------------------------------------------------------------------
 
 
