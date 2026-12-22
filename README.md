@@ -8,7 +8,7 @@ Spotify's own shuffle is not a plain random shuffle, so the same songs keep comi
 
 ## Download
 
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-FairShuffle--Setup.exe-2ea44f?style=for-the-badge)](https://github.com/derekburnz/fairshuffle/releases/latest/download/FairShuffle-Setup.exe)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-2ea44f?style=for-the-badge)](https://github.com/derekburnz/fairshuffle/releases/download/v1.3.0/FairShuffle-1.3.0-setup.exe)
 
 Run it and FairShuffle opens. No admin rights needed.
 

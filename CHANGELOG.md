@@ -6,7 +6,7 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ### Added
 
-- Every release now also carries the installer as `FairShuffle-Setup.exe`, a name without the version, so the README's download button always gets the newest one in a single click (#241).
+- Every release now also carries the installer as `FairShuffle-Setup.exe`, a name without the version, so one link always gets the newest one (#241).
 
 ### Changed
 
