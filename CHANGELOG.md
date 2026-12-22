@@ -16,6 +16,7 @@ A Play button on every playlist, light and dark mode, and an update that announc
 ### Fixed
 
 - When Windows went from light to dark or back while the picker was open, the True Shuffle card and the songs up next kept the old colours and could become unreadable (V1-18).
+- In light mode the selected playlist's name, item count and Play button were white on almost white. They now keep the normal text colour (#239).
 
 ### Changed
 

@@ -50,6 +50,7 @@ from PySide6.QtGui import (
     QColor,
     QFont,
     QFontMetrics,
+    QGuiApplication,
     QHelpEvent,
     QImage,
     QKeyEvent,
@@ -265,6 +266,17 @@ def choose(parent: QWidget, title: str, text: str, buttons: Sequence[str], defau
     return pressed.index(clicked) if clicked in pressed else len(buttons) - 1  # type: ignore[arg-type]
 
 
+def row_text_colour(palette: QPalette, selected: bool, scheme: Qt.ColorScheme) -> QColor:
+    """The colour of a row's name, count and Play button (#239).
+
+    In light and dark mode Windows marks the selected row with a faint grey, so its text keeps the
+    normal colour: the highlighted text colour is white in light mode and would vanish. A high
+    contrast theme, which Qt reports as an unknown scheme, fills the row with the highlight colour.
+    """
+    filled = selected and scheme is Qt.ColorScheme.Unknown
+    return palette.color(QPalette.ColorRole.HighlightedText if filled else QPalette.ColorRole.Text)
+
+
 class PlaylistRowDelegate(QStyledItemDelegate):
     """Draws a row as the playlist's cover, then its name, cut with an ellipsis if needed, with
     the item count under it in smaller, dimmer type (V1-3), at a fixed height so long lists
@@ -355,8 +367,8 @@ class PlaylistRowDelegate(QStyledItemDelegate):
             self._draw_cover(painter, option, rect.left(), top, cover)
             rect.setLeft(rect.left() + COVER_SIZE + self.MARGIN)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
-        roles = option.palette.ColorRole
-        colour = option.palette.color(roles.HighlightedText if selected else roles.Text)
+        scheme = QGuiApplication.styleHints().colorScheme()
+        colour = row_text_colour(option.palette, selected, scheme)
         if self.show_play:
             hovered = self.play_enabled and index.data(ID_ROLE) == self.hovered
             button = self.play_rect(option.rect)
