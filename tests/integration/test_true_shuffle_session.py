@@ -287,6 +287,52 @@ def test_a_queue_cleared_in_spotify_is_filled_again(
     assert session.queued == tuple(app.queue)
 
 
+def test_a_second_clear_before_any_refilled_song_is_not_trusted(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    app.queue.clear()
+    session = play_next(client, app, session)
+    app.queue.clear()  # cleared again before any of the refilled songs came on
+
+    session = play_next(client, app, session)
+
+    assert app.queue == []  # not filled a second time: it might not have been a clear
+    assert session.refilled
+
+
+def test_a_block_of_playlist_songs_queued_ahead_costs_at_most_one_extra_fill(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    at = SONGS.index(NOW) + 1
+    block = [song for song in SONGS[at : at + 60] if song not in queued_now()][:25]
+    app.queue[:0] = block  # looks like the playlist itself while it fills Spotify's listing
+
+    most = 0
+    for _ in range(60):
+        session = play_next(client, app, session)
+        most = max(most, len(app.queue))
+
+    assert most <= len(block) + 2 * AHEAD
+    assert len(app.queue) <= 2 * AHEAD
+
+
+def test_one_of_ours_listed_alone_is_not_taken_as_cleared(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    last, ours = SONGS[-1], queued_now()[0]
+    session = replace(session, queued=(last, ours), order=())
+    app.position = len(SONGS) - 1  # the playlist's last song came on through the queue
+    app.queue[:] = [ours]  # so Spotify lists only the one of ours left
+
+    session = true_shuffle.adopt(session, last)
+    session = true_shuffle.top_up(client, session, check_queue=True)
+
+    assert session.queued == tuple(app.queue)
+
+
 def test_once_unwanted_no_more_songs_are_queued(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:
