@@ -3,12 +3,15 @@
 FairShuffle plays no audio, so a playlist can only play once some Spotify app is running. When
 none is, start() launches Spotify.exe with --minimized (the switch Spotify's own "open minimized
 at sign-in" setting uses) and Windows' "show minimized, don't take focus" hint, and tuck_away()
-then hides the window Spotify still opens, which takes it off the taskbar. Hiding is not closing:
-Spotify keeps running and playing. Open in Spotify in the picker brings the window back first.
+then hides the minimized window Spotify opens, which takes it off the taskbar. Hiding is not
+closing: Spotify keeps running and playing. Measured on Windows 11 with Spotify 1.3.14
+(2026-12-22): the window comes up minimized after about 2 s with no flash and no change of focus,
+stays hidden once hidden, and comes back when the user starts Spotify again or opens a spotify:
+link.
 
 If Spotify then never connects (signed out, say), bring_back() puts the window on the taskbar.
-Only a Spotify that start() launched is ever hidden. One the user already has open is left
-exactly as it is.
+Only a Spotify that start() launched is ever hidden, each window once and only while minimized, so
+one the user opens meanwhile stays. A Spotify the user already has open is left exactly as it is.
 
 Everything here is a plain Windows call on the user's own programs: no admin rights, nothing
 written to disk or the registry, and only the two fixed places Spotify installs to are ever run,
@@ -18,12 +21,13 @@ read.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import platform
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 from fairshuffle.spotify.errors import PlayerError
@@ -62,9 +66,10 @@ def installed_app(environ: Mapping[str, str] = os.environ) -> Path | None:
 
 def is_this_pc(device: Device, pc_name: str | None = None) -> bool:
     """Whether a Spotify Connect device is the Spotify app on this PC: Spotify names it after
-    the computer."""
-    name = platform.node() if pc_name is None else pc_name
-    return device.type.casefold() == "computer" and device.name.casefold() == name.casefold()
+    the computer. COMPUTERNAME is the same name cut to 15 letters, so either one counts."""
+    names = [platform.node(), os.environ.get("COMPUTERNAME", "")] if pc_name is None else [pc_name]
+    known = {name.casefold() for name in names if name}
+    return device.type.casefold() == "computer" and device.name.casefold() in known
 
 
 class DesktopApp:
@@ -77,7 +82,8 @@ class DesktopApp:
     ) -> None:
         self._find = find
         self._popen = popen
-        self._hidden: set[int] = set()  # the windows tuck_away() hid
+        self._hidden: set[int] = set()  # the windows tuck_away() hid since start()
+        self._back: set[int] = set()  # those of them bring_back() has dealt with
 
     def running(self) -> bool:
         return bool(_processes(EXE))
@@ -98,15 +104,17 @@ class DesktopApp:
                 "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP,
             }
         try:
-            self._popen([str(exe), MINIMIZED], close_fds=True, **options)
+            with _own_dll_folder():
+                self._popen([str(exe), MINIMIZED], cwd=str(exe.parent), close_fds=True, **options)
         except OSError as error:
             log.warning("Spotify couldn't be started (%s)", type(error).__name__)
             raise SpotifyAppMissing(NOT_STARTED) from None
+        self._hidden, self._back = set(), set()
         log.info("Started the Spotify app in the background")
 
     def tuck_away(self) -> bool:
-        """Hide the Spotify app's windows if any show now. True when there was one to hide."""
-        windows = _windows(_processes(EXE), shown_only=True)
+        """Hide the Spotify app's minimized windows, each only once. True when one was hidden."""
+        windows = set(_windows(_processes(EXE), minimized_only=True)) - self._hidden
         for window in windows:
             _show(window, SW_HIDE)
         self._hidden.update(windows)
@@ -116,19 +124,41 @@ class DesktopApp:
         """Put the windows tuck_away() hid back on the taskbar, minimized: the user wants to see
         Spotify, or has to (it didn't connect, so it may want them to sign in). Does nothing when
         none was hidden."""
-        hidden, self._hidden = self._hidden, set()
-        if not hidden:
+        waiting = self._hidden - self._back
+        if not waiting:
             return
-        # Windows reuses window numbers, so only those that are still Spotify's are touched.
-        for window in hidden.intersection(_windows(_processes(EXE), shown_only=False)):
+        # Windows reuses window numbers, so only those that are still Spotify's are touched, and
+        # only while hidden: one the user has opened meanwhile isn't minimized under them.
+        for window in waiting.intersection(_windows(_processes(EXE), hidden_only=True)):
             _show(window, SW_SHOWMINNOACTIVE)
+        self._back |= waiting  # and tuck_away() leaves them alone from now on
+
+
+@contextlib.contextmanager
+def _own_dll_folder() -> Iterator[None]:
+    """The built FairShuffle.exe adds its own folder to where Windows looks for DLLs, and a program
+    it starts inherits that. Taken off while Spotify starts, so Spotify only loads its own."""
+    folder = getattr(sys, "_MEIPASS", None)
+    if sys.platform != "win32" or folder is None:
+        yield
+        return
+    import ctypes  # pragma: no cover  # only in the built .exe
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # pragma: no cover
+    kernel32.SetDllDirectoryW.argtypes = [ctypes.c_wchar_p]  # pragma: no cover
+    kernel32.SetDllDirectoryW(None)  # pragma: no cover
+    try:  # pragma: no cover
+        yield
+    finally:
+        kernel32.SetDllDirectoryW(folder)
 
 
 # The Windows calls ------------------------------------------------------------------------------
 
 
 def _processes(name: str) -> set[int]:
-    """The process IDs of every running program called name. Empty off Windows."""
+    """The process IDs of the running programs called name in this user's Windows session (another
+    user signed in on the same PC has their own). Empty off Windows."""
     if sys.platform != "win32":
         return set()
     import ctypes  # pragma: no cover  # Windows only
@@ -157,6 +187,16 @@ def _processes(name: str) -> set[int]:
     for walk in (kernel32.Process32FirstW, kernel32.Process32NextW):  # pragma: no cover
         walk.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
         walk.restype = wintypes.BOOL
+    kernel32.ProcessIdToSessionId.argtypes = [  # pragma: no cover
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+
+    def session_of(process: int) -> int | None:  # pragma: no cover
+        session = wintypes.DWORD()
+        found = kernel32.ProcessIdToSessionId(process, ctypes.byref(session))
+        return session.value if found else None
+
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]  # pragma: no cover
     snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # pragma: no cover  # processes
     if snapshot is None or snapshot == ctypes.c_void_p(-1).value:  # pragma: no cover
@@ -167,7 +207,8 @@ def _processes(name: str) -> set[int]:
         entry.dwSize = ctypes.sizeof(ProcessEntry)
         more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
         while more:
-            if entry.szExeFile.casefold() == name.casefold():
+            named = entry.szExeFile.casefold() == name.casefold()
+            if named and session_of(entry.th32ProcessID) == session_of(os.getpid()):
                 found.add(entry.th32ProcessID)
             more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
     finally:
@@ -175,9 +216,11 @@ def _processes(name: str) -> set[int]:
     return found  # pragma: no cover
 
 
-def _windows(processes: set[int], shown_only: bool) -> list[int]:
-    """The top level windows of processes: all of them, or only those Windows shows (on screen,
-    or minimized to the taskbar)."""
+def _windows(
+    processes: set[int], *, minimized_only: bool = False, hidden_only: bool = False
+) -> list[int]:
+    """The top level windows of processes: all of them, only those minimized to the taskbar, or
+    only those that are hidden."""
     if sys.platform != "win32" or not processes:
         return []
     import ctypes  # pragma: no cover  # Windows only
@@ -189,6 +232,7 @@ def _windows(processes: set[int], shown_only: bool) -> list[int]:
     )
     user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]  # pragma: no cover
     user32.IsWindowVisible.argtypes = [wintypes.HWND]  # pragma: no cover
+    user32.IsIconic.argtypes = [wintypes.HWND]  # pragma: no cover
     user32.GetWindowThreadProcessId.argtypes = [  # pragma: no cover
         wintypes.HWND,
         ctypes.POINTER(wintypes.DWORD),
@@ -198,8 +242,10 @@ def _windows(processes: set[int], shown_only: bool) -> list[int]:
     def check(window: int, _extra: int) -> bool:  # pragma: no cover
         owner = wintypes.DWORD()
         user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
-        shown = not shown_only or user32.IsWindowVisible(window)
-        if owner.value in processes and shown:
+        if owner.value not in processes:
+            return True
+        shown, minimized = user32.IsWindowVisible(window), user32.IsIconic(window)
+        if (not minimized_only or (shown and minimized)) and not (hidden_only and shown):
             found.append(window)
         return True
 

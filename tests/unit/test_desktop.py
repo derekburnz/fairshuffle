@@ -89,7 +89,7 @@ def shown(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int]]:
     """Fake windows 11 and 12 of a running Spotify; records every (window, how) shown."""
     calls: list[tuple[int, int]] = []
     monkeypatch.setattr(desktop, "_processes", lambda _name: {1})
-    monkeypatch.setattr(desktop, "_windows", lambda _found, shown_only: [11, 12])
+    monkeypatch.setattr(desktop, "_windows", lambda _found, **_only: [11, 12])
     monkeypatch.setattr(desktop, "_show", lambda window, how: calls.append((window, how)))
     return calls
 
@@ -98,12 +98,26 @@ def test_hidden_windows_come_back_minimized_once(shown: list[tuple[int, int]]) -
     app = DesktopApp()
     assert app.running()
     assert app.tuck_away()
-    assert shown == [(11, desktop.SW_HIDE), (12, desktop.SW_HIDE)]
+    assert sorted(shown) == [(11, desktop.SW_HIDE), (12, desktop.SW_HIDE)]
+    assert not app.tuck_away()  # each window once: one the user opens meanwhile stays
 
     shown.clear()
     app.bring_back()
     app.bring_back()
     assert sorted(shown) == [(11, desktop.SW_SHOWMINNOACTIVE), (12, desktop.SW_SHOWMINNOACTIVE)]
+    assert not app.tuck_away()  # brought back for the user: not hidden again
+
+
+def test_a_spotify_started_again_is_hidden_again(
+    shown: list[tuple[int, int]], tmp_path: Path
+) -> None:
+    app = DesktopApp(find=lambda: tmp_path / "Spotify.exe", popen=lambda *_args, **_options: None)
+    app.start()
+    app.tuck_away()
+    app.bring_back()
+    app.start()
+
+    assert app.tuck_away()
 
 
 def test_a_window_number_spotify_no_longer_owns_is_left_alone(
@@ -112,7 +126,7 @@ def test_a_window_number_spotify_no_longer_owns_is_left_alone(
     app = DesktopApp()
     app.tuck_away()
     shown.clear()
-    monkeypatch.setattr(desktop, "_windows", lambda _found, shown_only: [12])
+    monkeypatch.setattr(desktop, "_windows", lambda _found, **_only: [12])
 
     app.bring_back()
 
@@ -122,7 +136,7 @@ def test_a_window_number_spotify_no_longer_owns_is_left_alone(
 @pytest.mark.skipif(sys.platform == "win32", reason="what happens off Windows")
 def test_off_windows_there_is_never_an_app_or_a_window() -> None:
     assert not DesktopApp().running()
-    assert desktop._windows({os.getpid()}, shown_only=False) == []
+    assert desktop._windows({os.getpid()}) == []
 
 
 WINDOW_SCRIPT = """
@@ -160,20 +174,28 @@ def test_the_windows_calls_hide_and_show_a_real_window() -> None:
         # A venv's python.exe starts the real one, so the script says which process it is.
         process = {int(child.stdout.readline())}
 
-        def windows(shown_only: bool = True) -> set[int]:
-            return set(desktop._windows(process, shown_only=shown_only))
+        def windows(**only: bool) -> set[int]:
+            return set(desktop._windows(process, **only))
+
+        def shown() -> set[int]:
+            return windows() - windows(hidden_only=True)
 
         assert process <= desktop._processes("PYTHON.exe")
-        assert wait_until(lambda: bool(windows()))
-        found = windows()
-        for window in found:
-            desktop._show(window, desktop.SW_HIDE)
-        assert wait_until(lambda: not windows())
-        assert found <= windows(shown_only=False)  # hidden, not closed
+        assert wait_until(lambda: bool(shown()))
+        found = shown()
+        assert not windows(minimized_only=True)  # open on screen: not one to hide
 
         for window in found:
             desktop._show(window, desktop.SW_SHOWMINNOACTIVE)
-        assert wait_until(lambda: windows() == found)
+        assert wait_until(lambda: windows(minimized_only=True) == found)
+        for window in found:
+            desktop._show(window, desktop.SW_HIDE)
+        assert wait_until(lambda: not shown())
+        assert found <= windows(hidden_only=True)  # hidden, not closed
+
+        for window in found:
+            desktop._show(window, desktop.SW_SHOWMINNOACTIVE)
+        assert wait_until(lambda: windows(minimized_only=True) == found)
     finally:
         child.kill()
         child.communicate()

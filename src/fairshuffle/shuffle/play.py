@@ -91,6 +91,7 @@ def play_playlist(
         app.start()
         sleep = _tucking(app, sleep)
         waits = FRESH_START_WAITS
+    played = False
     try:
         if device is None:
             device = (
@@ -115,10 +116,10 @@ def play_playlist(
             )
 
         session = _once_ready(play, sleep)
-    except SpotifyError:
-        if started:
+        played = True
+    finally:
+        if started and not played:  # whatever went wrong, never leave Spotify out of reach
             app.bring_back()
-        raise
     return Played(started, session)
 
 
@@ -180,13 +181,10 @@ def _wait_for_device(
 
 
 def _this_pc(devices: Sequence[player.Device]) -> player.Device | None:
-    """The Spotify app on this PC: the device named after it, else the only computer listed."""
+    """The Spotify app on this PC. Never another computer, even when it is the only one listed:
+    music starting on a PC in another room (or at work) would be worse than a message."""
     usable = [device for device in devices if device.id is not None and not device.is_restricted]
-    named = next((device for device in usable if is_this_pc(device)), None)
-    if named is not None:
-        return named
-    computers = [device for device in usable if device.type.casefold() == "computer"]
-    return computers[0] if len(computers) == 1 else None
+    return next((device for device in usable if is_this_pc(device)), None)
 
 
 def _once_ready[T](play: Callable[[], T], sleep: Callable[[float], None]) -> T:

@@ -21,6 +21,7 @@ from fairshuffle.spotify.errors import (
     DeviceRestricted,
     NoActiveDevice,
     PremiumRequired,
+    SignInRequired,
     SpotifyError,
 )
 
@@ -33,6 +34,7 @@ SONGS = [f"spotify:track:fakesong{number}" for number in range(1, 121)]
 @pytest.fixture(autouse=True)
 def pc_name(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("platform.node", lambda: PC)
+    monkeypatch.delenv("COMPUTERNAME", raising=False)
 
 
 @pytest.fixture
@@ -165,6 +167,21 @@ def test_an_app_that_never_connects_comes_back_to_the_taskbar(
     assert connect.commands() == []
 
 
+@pytest.mark.parametrize("error", [SignInRequired("over"), ValueError("a bug")])
+def test_any_failure_after_starting_it_brings_the_window_back(
+    client: SpotifyClient, app: FakeApp, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    def play(*_args: Any, **_options: Any) -> None:
+        raise error
+
+    monkeypatch.setattr(play_module.player, "play", play)
+
+    with pytest.raises(type(error)):
+        press(client, app)
+
+    assert app.log[-1] == "bring back"
+
+
 def test_a_playlist_that_cant_be_played_starts_nothing(
     client: SpotifyClient, spotify: FakeSpotify, app: FakeApp
 ) -> None:
@@ -215,15 +232,18 @@ def test_an_open_app_that_isnt_listed_says_to_wait(client: SpotifyClient, app: F
     assert app.log == []  # the user opened it, so its window is theirs
 
 
-def test_two_unknown_computers_are_not_guessed_between(
-    client: SpotifyClient, connect: FakePlayer, app: FakeApp
+@pytest.mark.parametrize("running", [True, False], ids=["open", "closed"])
+def test_it_never_plays_on_another_computer_by_guessing(
+    client: SpotifyClient, connect: FakePlayer, app: FakeApp, running: bool
 ) -> None:
-    app.is_running = True
-    connect.add_device("fake-1", name="Work", is_active=False)
-    connect.add_device("fake-2", name="Web Player (Chrome)", is_active=False)
+    app.is_running = running
+    app.takes = None
+    connect.add_device("fake-work-pc", name="Work", is_active=False)
 
     with pytest.raises(NoActiveDevice):
         press(client, app)
+
+    assert connect.commands() == []
 
 
 def test_a_device_that_isnt_ready_is_tried_again(
