@@ -124,6 +124,7 @@ class Session:
     waiting_on: str | None = field(default=None, repr=False)  # the song playing out first
     queued: tuple[str, ...] = field(default=(), repr=False)  # in Spotify's queue, not yet heard
     queue_stopped: bool = False  # Spotify refused a song for its queue: the rest is handed over
+    refilled: bool = False  # filled again after a Clear queue, and none of those has come on yet
     handed_over: bool = False  # Spotify plays our order now, as a song list
     confirmed: bool = False  # Spotify reported our order playing right after the hand over
 
@@ -295,23 +296,30 @@ def top_up(
 ) -> Session:
     """Fill Spotify's queue back up to QUEUE_AHEAD songs of the order, in order (V1-23).
 
-    check_queue first reads Spotify's queue, and the songs we think are queued but it no longer
-    holds (skipped, or the user pressed Clear queue in Spotify) are forgotten, so the queue is
-    filled again from the order. A failed read changes nothing. A refusal stops the queueing for
-    good and the rest is handed over after the last queued song (hands_over); a 429 only stops
-    it for now, so the next look tries again. still_wanted is asked before each song: once the
-    user has turned True Shuffle off, or played something else from the picker, nothing more goes
-    in the queue, since Spotify can't take it out again.
+    check_queue first reads Spotify's queue to settle what the song on means (_still_queued()):
+    reached through the queue (it and any skipped before it are done), picked in the playlist
+    (its queued copy is still there) or the queue cleared in Spotify. Songs are only ever
+    forgotten on that evidence, never for being missing from Spotify's short list, since a song
+    forgotten while still queued would be replaced by one more. A refusal stops the queueing
+    for good and the rest is handed over after the last queued song (hands_over); a 429 only stops
+    it for now, so the next look tries again. still_wanted is asked before each song: once the user
+    has turned True Shuffle off, or played something else from the picker, nothing more goes in the
+    queue, since Spotify can't take it out again.
     """
     queued = list(session.queued)
+    refilled = session.refilled and session.waiting_on not in queued
     if check_queue and queued:
-        queued = list(_still_queued(client, session))
+        still, cleared = _still_queued(client, session)
+        if cleared and refilled:
+            still = session.queued  # see _still_queued(): a second refill could snowball
+        refilled = refilled or cleared
+        queued = list(still)
         if len(queued) < len(session.queued):
             log.info(
                 "Spotify's queue no longer holds %d of the songs queued",
                 len(session.queued) - len(queued),
             )
-    session = replace(session, queued=tuple(queued))
+    session = replace(session, queued=tuple(queued), refilled=refilled)
     if not session.wants_more:
         return session
     added: list[str] = []
@@ -341,20 +349,68 @@ def top_up(
     )
 
 
-def _still_queued(client: SpotifyClient, session: Session) -> tuple[str, ...]:
-    """The songs of session.queued that Spotify's queue still lists (it lists what plays next,
-    queue first, about 20 songs). When it lists none of them, they are gone only if the list
-    starts with the playlist's own next song: a list that starts with other songs may be songs
-    the user queued ahead of ours, so nothing is queued twice. Unchanged when it can't be read."""
+def _still_queued(client: SpotifyClient, session: Session) -> tuple[tuple[str, ...], bool]:
+    """Which of session.queued are still in Spotify's queue, now that session.waiting_on is on,
+    and whether that is because the user pressed Clear queue in Spotify.
+
+    Spotify lists what plays next, its queue first, about 20 songs in all, and every song we
+    queue is a song of the playlist too, so a song missing from the list may still be queued.
+    The list is only used to tell apart what the song on can mean:
+    - none of ours is listed and the list is the playlist's own songs in their order: the queue
+      was cleared. A block of 20 or more of the playlist's songs that the user queued ahead of
+      ours looks the same, so top_up() trusts this only once until one of its new songs comes
+      on: a mistake then costs 10 songs too many, once, and they still play in a fair order;
+    - the song on is one of ours, the next of ours is listed and no copy of the song on comes
+      before it: it came through the queue, so it and any of ours before it (skipped) are done.
+      For the last of ours, no copy of it listed says the same;
+    - anything less clear keeps every song (one the user picked in the playlist leaves its
+      queued copy). A song forgotten while still queued would be replaced by one more that
+      can't come out again; one kept too many only leaves the queue a song short for a while.
+    When the list can't be read, only the next of ours coming on is taken as heard
+    (_heard_through()). Two Clear queues in a row before a refilled song comes on leave the queue
+    empty until one of the remembered songs plays (a stall, not growth), as does a Clear queue
+    that Spotify lists wrapped round to the playlist's start.
+    """
+    queued = session.queued
+    song = session.waiting_on
     try:
         listed = player.queue(client)
     except SpotifyError:
-        return session.queued
-    uris = [song.uri for song in listed.upcoming]
-    kept = tuple(song for song in session.queued if song in uris)
-    if kept or not uris or uris[0] in session.original:
-        return kept
-    return session.queued
+        return tuple(_heard_through(queued, song)), False
+    uris = [entry.uri for entry in listed.upcoming]
+    if not any(uri in queued for uri in uris) and _playlist_run(uris, session.original):
+        return (), True
+    if song not in queued:
+        return queued, False
+    later = queued[queued.index(song) + 1 :]
+    copy = uris.index(song) if song in uris else None
+    if not later:  # the last of ours: only a queued copy of it says it was picked
+        return (queued if copy is not None else ()), False
+    following = uris.index(later[0]) if later[0] in uris else None
+    if following is not None and (copy is None or copy > following):
+        return later, False
+    return queued, False
+
+
+def _playlist_run(uris: Sequence[str | None], original: Sequence[str | None]) -> bool:
+    """Whether the list is the playlist's own songs one after another, as Spotify lists them
+    with its queue empty (shuffle is off while True Shuffle is on). An empty list counts."""
+    if not uris:
+        return True
+    playlist = list(original)
+    for start, entry in enumerate(playlist):
+        if entry == uris[0] and playlist[start : start + len(uris)] == list(uris):
+            return True
+    return False
+
+
+def _heard_through(queued: Sequence[str], song: str | None) -> list[str]:
+    """Without Spotify's queue to go by: only the next of ours coming on counts as reached through
+    the queue. Any other song keeps them all, since forgetting one still queued would queue one
+    more that can't come out again; at worst the queue runs short until the list can be read."""
+    if queued and song == queued[0]:
+        return list(queued[1:])
+    return list(queued)
 
 
 def look(state: player.PlaybackState | None, session: Session | None) -> Look:
@@ -377,16 +433,14 @@ def look(state: player.PlaybackState | None, session: Session | None) -> Look:
 
 
 def adopt(session: Session, song: str | None) -> Session:
-    """Another song came on, and it plays out now. The first queued song coming on is Spotify
-    working through the queue, so it is done. For a later queued song, only Spotify's queue can
-    say whether it and the ones before it were skipped through (Next pressed twice between
-    looks) or are all still queued (the user picked that song in the playlist), so they stay
-    until top_up(check_queue=True) reads it. Any other song (the user picked it) is taken out of
-    the order, one copy, so it doesn't come round again this time."""
+    """Another song came on, and it plays out now. A queued song coming on may be Spotify
+    working through its queue (then it, and any skipped before it, are done) or the user
+    picking that same song in the playlist (then it is still queued). Only Spotify's queue can
+    say which, so the queued songs stay until top_up(check_queue=True) reads it. Any other song
+    (the user picked it) is taken out of the order, one copy, so it doesn't come round again
+    this time."""
     queued, order = list(session.queued), list(session.order)
-    if queued and song == queued[0]:
-        queued.pop(0)
-    elif song in queued:
+    if song in queued:
         pass  # sorted out by the next top up, which reads Spotify's queue
     elif song in order:
         order.remove(song)

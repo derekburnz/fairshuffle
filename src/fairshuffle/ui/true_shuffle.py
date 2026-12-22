@@ -254,9 +254,9 @@ class TrueShuffleController(QObject):
                 self.hand_over_timer.stop()
                 self._deal_new(session.source_id)
                 return
-            # Any song but the first queued one: songs may have been skipped, or the queue
-            # cleared in Spotify, so the top up reads Spotify's queue first.
-            check_queue = bool(session.queued) and seen.song != session.queued[0]
+            # Whether this song came through the queue, which songs were skipped and whether the
+            # queue was cleared in Spotify: the top up reads Spotify's queue to know.
+            check_queue = bool(session.queued)
             session = self._session = true_shuffle.adopt(session, seen.song)
         if kind in (true_shuffle.Seen.PLAYING_OUT, true_shuffle.Seen.SONG_CHANGED):
             hand_over_next = session is not None and session.hands_over and not session.queued
