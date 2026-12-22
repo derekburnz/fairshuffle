@@ -129,9 +129,10 @@ class DesktopApp:
             return
         # Windows reuses window numbers, so only those that are still Spotify's are touched, and
         # only while hidden: one the user has opened meanwhile isn't minimized under them.
-        for window in waiting.intersection(_windows(_processes(EXE), hidden_only=True)):
+        hidden = waiting.intersection(_windows(_processes(EXE), hidden_only=True))
+        for window in hidden:
             _show(window, SW_SHOWMINNOACTIVE)
-        self._back |= waiting  # and tuck_away() leaves them alone from now on
+        self._back |= hidden
 
 
 @contextlib.contextmanager

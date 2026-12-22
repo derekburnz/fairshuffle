@@ -229,7 +229,7 @@ def test_an_open_app_that_isnt_listed_says_to_wait(client: SpotifyClient, app: F
         press(client, app)
 
     assert str(error.value) == NOT_READY
-    assert app.log == []  # the user opened it, so its window is theirs
+    assert app.log == ["bring back"]  # shows it only if an earlier Play had hidden it
 
 
 @pytest.mark.parametrize("running", [True, False], ids=["open", "closed"])

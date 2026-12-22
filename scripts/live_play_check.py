@@ -9,7 +9,7 @@ is open. Spotify plays sound on that PC for about a minute. Steps, each printed 
 3. With True Shuffle on, Play deals a fair order and plays it from its first song.
 4. Bringing Spotify back puts its window on the taskbar again.
 
-At the end playback is paused and Spotify is left open. Prints counts, timings and the app's own
+At the end playback is paused, Spotify's own shuffle is off and Spotify is left open. Prints counts, timings and the app's own
 messages only: no song names, URIs, IDs or device names.
 
 Before running: signed in to FairShuffle with playback control, then FairShuffle quit from its
@@ -20,6 +20,7 @@ tray menu (the script takes the app's lock) and, for step 1, Spotify closed.
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import threading
 import time
@@ -56,6 +57,7 @@ class Watcher:
         self.on_screen = 0
         self.on_taskbar = 0
         self.focused = 0
+        self.samples = 0
         self.first_window: float | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._watch, daemon=True)
@@ -72,6 +74,7 @@ class Watcher:
             self.on_screen += bool(shown - minimized)
             self.on_taskbar += bool(minimized)
             self.focused += _foreground_process() in spotify
+            self.samples += 1
 
     def stop(self) -> None:
         self._stop.set()
@@ -110,9 +113,8 @@ def state_when(
     return state
 
 
-def live_check(client: SpotifyClient, playlist_id: str) -> Report:
+def live_check(client: SpotifyClient, playlist_id: str, app: desktop.DesktopApp) -> Report:
     report = Report()
-    app = desktop.DesktopApp()
     songs = writable_uris(read_playlist_items(client, playlist_id))
 
     cold = not app.running()
@@ -125,6 +127,7 @@ def live_check(client: SpotifyClient, playlist_id: str) -> Report:
     if cold:
         window = watcher.first_window
         seen = f"first window after {window:.1f} s" if window is not None else "no window seen"
+        report.check("1 the windows were watched", watcher.samples > 20, f"{watcher.samples} times")
         report.check("1 Play started Spotify", played.started_spotify, f"{took:.1f} s, {seen}")
         report.check("1 never on screen", watcher.on_screen == 0, f"{watcher.on_screen} samples")
         report.check("1 never took the focus", watcher.focused == 0, f"{watcher.focused} samples")
@@ -158,7 +161,6 @@ def live_check(client: SpotifyClient, playlist_id: str) -> Report:
         app.bring_back()
         time.sleep(1)
         report.check("4 back on the taskbar when asked", bool(shown_windows()))
-    player.pause(client)
     return report
 
 
@@ -181,7 +183,13 @@ def main() -> int:
             playlist = find_test_playlist(list_editable_playlists(client, owner), owner)
             if playlist.item_count is not None and playlist.item_count > MAX_TEST_SONGS:
                 raise Stop(f"More than {MAX_TEST_SONGS} songs: is this really the test one?")
-            report = live_check(client, playlist.id)
+            app = desktop.DesktopApp()
+            try:
+                report = live_check(client, playlist.id, app)
+            finally:  # also after an error or Ctrl+C: never leave it playing out of sight
+                app.bring_back()
+                with contextlib.suppress(SpotifyError):  # already paused, say
+                    player.pause(client)
         print("\nSummary:")
         for name, passed in report.results:
             print(f"  {'PASS' if passed else 'FAIL'}  {name}")

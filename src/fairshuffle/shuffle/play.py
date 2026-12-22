@@ -118,7 +118,7 @@ def play_playlist(
         session = _once_ready(play, sleep)
         played = True
     finally:
-        if started and not played:  # whatever went wrong, never leave Spotify out of reach
+        if not played:  # never leave a hidden Spotify out of reach, whichever Play hid it
             app.bring_back()
     return Played(started, session)
 
