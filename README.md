@@ -2,7 +2,7 @@
 
 **A true shuffle for Spotify, in your Windows system tray.**
 
-<a href="https://github.com/derekburnz/fairshuffle/releases/download/v1.3.0/FairShuffle-1.3.0-setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-2ea44f?style=for-the-badge" alt="Download for Windows" height="40"></a>
+<a href="https://github.com/derekburnz/fairshuffle/releases/latest/download/FairShuffle-Setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-2ea44f?style=for-the-badge" alt="Download for Windows" height="40"></a>
 
 Spotify's own shuffle is not a plain random shuffle, so the same songs keep coming up. FairShuffle gives your playlists a fair one: every order is equally likely.
 
