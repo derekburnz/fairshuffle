@@ -122,12 +122,18 @@ class SpotifyClient:
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
         want_reply: bool = True,
+        wait_on_429: bool = True,
     ) -> dict[str, Any]:
         """Send one call, retrying as the module docstring describes, and return its JSON.
 
         want_reply=False is for commands whose success is the status alone, such as the player's:
         a 2xx then returns {} whatever its body holds. Spotify documents 204 for those, but the
         live test (#117) got a 2xx with a body that isn't a JSON object.
+
+        wait_on_429=False raises RateLimited at the first 429 instead of waiting and sending
+        again, for a command that may no longer be wanted by the time the wait is over (adding to
+        Spotify's queue: the user may have turned True Shuffle off meanwhile). Spotify's pause is
+        still kept, so nothing else is sent until it is over.
         """
         _check_path(path)
         self._check_quiet()
@@ -142,7 +148,8 @@ class SpotifyClient:
                 continue
             status = response.status_code
             if status == 429:
-                self._wait(self._rate_limit_wait(response, what, attempt, last), what, "429")
+                give_up = last or not wait_on_429
+                self._wait(self._rate_limit_wait(response, what, attempt, give_up), what, "429")
                 continue
             if status >= 500:
                 if not is_read:

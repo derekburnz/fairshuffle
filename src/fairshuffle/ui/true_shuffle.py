@@ -1,17 +1,19 @@
 """The True Shuffle toggle behind the tray menu (M6, P6-04).
 
 The user listens to one of their playlists in the Spotify app as usual and ticks True Shuffle in
-FairShuffle's tray menu. shuffle/session.py then deals that playlist a fair random order, which
-takes over in the Spotify app when the song on now ends, so that song plays out untouched
-(V1-5); unticking goes back to normal play. Like the account and shuffle controllers, anything
-that talks to Spotify runs on Qt's thread pool and reports back through a signal, and a
-generation number drops a result that arrives after the user moved on.
+FairShuffle's tray menu. shuffle/session.py then deals that playlist a fair random order and puts
+its next few songs in Spotify's queue, so Up next turns fair at once while the song on now plays out
+untouched (V1-5, V1-23); unticking goes back to normal play. Like the account and shuffle
+controllers, anything that talks to Spotify runs on Qt's thread pool and reports back through a
+signal, and a generation number drops a result that arrives after the user moved on.
 
-While it is on, a timer looks at Spotify every few seconds (WATCH_MS), and what it sees decides
-the next step (session.look()): a second timer is set for the end of the song playing out, a
-song that came on instead plays out in its place, and a playlist the user starts in Spotify gets
-a fresh fair order of its own (V1-6). Albums, podcasts and anything else are left alone, and the
-toggle stays on, waiting for the next playlist.
+While it is on, a timer looks at Spotify every few seconds (WATCH_MS), and what it sees decides the
+next step (session.look()). As each queued song comes on, the next song of the order is queued
+behind the others (session.top_up()); a song the user picks plays out in its place; once the whole
+order has played the playlist gets a fresh round; and a playlist the user starts in Spotify gets a
+fresh fair order of its own (V1-6). Only if Spotify refuses to queue a song is a second timer set,
+for the end of the last queued song, to hand the rest over as a song list. Albums, podcasts and
+anything else are left alone, and the toggle stays on, waiting for the next playlist.
 """
 
 from __future__ import annotations
@@ -175,7 +177,10 @@ class TrueShuffleController(QObject):
                 ToggleStatus(ToggleState.OFF, NEEDS_PLAYBACK_SIGN_IN, START_FAILED, warning=True)
             )
             return
-        self._begin(ToggleState.STARTING, lambda: _dealt(lambda: true_shuffle.start(client)))
+        self._begin(
+            ToggleState.STARTING,
+            lambda wanted: _dealt(lambda: true_shuffle.start(client, still_wanted=wanted)),
+        )
 
     def _stop(self) -> None:
         client, session = self._account.client, self._session
@@ -185,15 +190,17 @@ class TrueShuffleController(QObject):
             self._off()
             return
         self._begin(
-            ToggleState.STOPPING, lambda: _guarded(lambda: true_shuffle.stop(client, session))
+            ToggleState.STOPPING,
+            lambda _wanted: _guarded(lambda: true_shuffle.stop(client, session)),
         )
 
-    def _begin(self, state: ToggleState, job: Callable[[], object]) -> None:
+    def _begin(self, state: ToggleState, job: Callable[[Callable[[], bool]], object]) -> None:
         self._generation += 1
         self._busy = False
         generation = self._generation
+        wanted = self._wanted()
         self._set(ToggleStatus(state))
-        self._run(job, lambda result: self._done(generation, state, result))
+        self._run(lambda: job(wanted), lambda result: self._done(generation, state, result))
 
     def _done(self, generation: int, state: ToggleState, result: object) -> None:
         if generation != self._generation:  # signed out or quit meanwhile; this is stale
@@ -240,13 +247,22 @@ class TrueShuffleController(QObject):
 
     def _act(self, seen: true_shuffle.Look) -> None:
         kind = seen.seen
-        if kind is true_shuffle.Seen.SONG_CHANGED and self._session is not None:
-            self._session = true_shuffle.adopt(self._session, seen.song)
-            log.info("Another song came on before the hand over; it plays out instead")
-            if self._session.handed_over:  # it was the last one left: nothing to hand over
-                kind = true_shuffle.Seen.OURS
+        session = self._session
+        check_queue = False
+        if kind is true_shuffle.Seen.SONG_CHANGED and session is not None:
+            if session.played_out:  # the whole order has played: a fresh round
+                self.hand_over_timer.stop()
+                self._deal_new(session.source_id)
+                return
+            # Any song but the first queued one: songs may have been skipped, or the queue
+            # cleared in Spotify, so the top up reads Spotify's queue first.
+            check_queue = bool(session.queued) and seen.song != session.queued[0]
+            session = self._session = true_shuffle.adopt(session, seen.song)
         if kind in (true_shuffle.Seen.PLAYING_OUT, true_shuffle.Seen.SONG_CHANGED):
-            self._arm(seen.ms_left)
+            hand_over_next = session is not None and session.hands_over and not session.queued
+            self._arm(seen.ms_left if hand_over_next else None)
+            if session is not None and (session.wants_more or check_queue):
+                self._top_up(check_queue)
             return
         self.hand_over_timer.stop()
         if kind is true_shuffle.Seen.NEW_PLAYLIST and seen.playlist_id != self._passed_over:
@@ -261,6 +277,41 @@ class TrueShuffleController(QObject):
             return
         self.hand_over_timer.start(max(0, ms_left - HAND_OVER_EARLY_MS))
 
+    def _top_up(self, check_queue: bool) -> None:
+        """Queue the next songs of the order behind the ones Spotify already holds."""
+        client, session = self._account.client, self._session
+        if client is None or session is None or self._busy:
+            return
+        self._busy = True
+        generation = self._generation
+        wanted = self._wanted()
+        self._run(
+            lambda: _guarded(
+                lambda: true_shuffle.top_up(client, session, check_queue, still_wanted=wanted)
+            ),
+            lambda result: self._topped_up(generation, result),
+        )
+
+    def _topped_up(self, generation: int, result: object) -> None:
+        if generation != self._generation:
+            return
+        self._busy = False
+        if isinstance(result, true_shuffle.Session):
+            self._session = result
+            if result.hands_over and not result.queued:  # refused at once: back to V1-5
+                self._watch()
+
+    def _wanted(self) -> Callable[[], bool]:
+        """For a worker started now: whether its work is still wanted. Turning True Shuffle off,
+        signing out or a Play from the picker moves the generation on, so the worker sends no
+        more commands after that."""
+        generation = self._generation
+
+        def wanted() -> bool:
+            return generation == self._generation
+
+        return wanted
+
     def _hand_over(self) -> None:
         client, session = self._account.client, self._session
         if (
@@ -274,10 +325,7 @@ class TrueShuffleController(QObject):
             return
         self._busy = True
         generation = self._generation
-
-        def wanted() -> bool:
-            return generation == self._generation
-
+        wanted = self._wanted()
         sleep = self._sleep
         self._run(
             lambda: _guarded(
@@ -300,16 +348,19 @@ class TrueShuffleController(QObject):
         self._off(ToggleStatus(ToggleState.OFF, message, HAND_OVER_FAILED, warning=True))
 
     def _deal_new(self, playlist_id: str | None) -> None:
-        """The user started a playlist in Spotify while True Shuffle is on: deal it a fair
-        order of its own, which takes over when its first song ends."""
+        """The user started a playlist in Spotify while True Shuffle is on, or ours has played
+        to its end: deal it a fair order of its own, after the song on now."""
         client, previous = self._account.client, self._session
         if client is None:  # pragma: no cover  # only called after a look with a client
             return
         self._busy = True
         generation = self._generation
-        log.info("A playlist started while True Shuffle is on; dealing it a fair order")
+        wanted = self._wanted()
+        log.info("A new round for a playlist while True Shuffle is on; dealing it a fair order")
         self._run(
-            lambda: _dealt(lambda: true_shuffle.start(client, previous=previous)),
+            lambda: _dealt(
+                lambda: true_shuffle.start(client, previous=previous, still_wanted=wanted)
+            ),
             lambda result: self._dealt_new(generation, playlist_id, result),
         )
 
@@ -390,15 +441,25 @@ def _waiting_text(waiting: _Waiting) -> str:
 
 
 def _started_text(session: true_shuffle.Session) -> str:
-    songs = len(session.order)
+    songs = len(session.order) + len(session.queued)
     text = (
-        f"{songs} {'song' if songs == 1 else 'songs'} in a fair random order, from the end of "
-        "the song playing now. Next and Previous in Spotify follow it from then."
+        f"{songs} {'song' if songs == 1 else 'songs'} in a fair random order, after the song "
+        "playing now."
     )
+    if session.queued:
+        text += (
+            " Spotify's Up next and Next follow it straight away: FairShuffle keeps the next "
+            f"{'song' if len(session.queued) == 1 else f'{len(session.queued)} songs'} in "
+            "Spotify's queue."
+        )
+    elif not session.queue_stopped:  # Spotify asked for a pause before the first song went in
+        text += " Spotify's Up next follows it in a moment, as FairShuffle queues its next songs."
+    else:
+        text += " Next and Previous in Spotify follow it once that song ends."
     if session.left_for_later:
         text += (
-            f" The other {session.left_for_later} wait for next time: start the playlist again "
-            "for a fresh pick."
+            f" The other {session.left_for_later} wait for the next round, a fresh pick once "
+            "these have played."
         )
     if session.skipped:
         text += (

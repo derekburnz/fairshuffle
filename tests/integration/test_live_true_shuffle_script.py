@@ -26,10 +26,6 @@ from fairshuffle.spotify.models import Playlist
 
 SCRIPT = Path(__file__).parents[2] / "scripts" / "live_true_shuffle_check.py"
 SONGS: list[str | None] = [f"spotify:track:fakesong{number}" for number in range(1, 31)]
-# The fake plays Spotify's shuffle back to front, so playing the playlist at an offset with
-# shuffle back on lands on another song. Whether the real Spotify starts on the offset song is
-# what this check asks it on the live run.
-FAKE_ONLY_FAILURE = "From the song that was on"
 
 
 def load_script() -> ModuleType:
@@ -94,7 +90,7 @@ def test_every_step_runs_and_passes_on_the_fakes(
     report = check(client, lines)
 
     failed = [name for name, passed in report.results if not passed]  # type: ignore[attr-defined]
-    assert failed == [FAKE_ONLY_FAILURE], lines
+    assert failed == [], "\n".join(lines)
     assert len(report.results) >= 15  # type: ignore[attr-defined]
     assert any("Pause while paused: PlayerRefused, reason UNKNOWN" in line for line in lines)
     assert any("doesn't exist: NoActiveDevice, reason none" in line for line in lines)
@@ -211,19 +207,6 @@ def test_a_failed_step_1_says_what_spotify_reports_without_any_ids(
 )
 def test_uri_shapes_keep_only_the_known_words(uri: str, shape: str) -> None:
     assert script.uri_shape(uri) == shape
-
-
-def test_step_2_prints_where_the_song_on_sits_by_position_only(
-    qapp: QApplication, client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
-) -> None:
-    lines: list[str] = []
-
-    check(client, lines)
-
-    reads = [line for line in lines if line.strip().startswith("Read ")]
-    assert len(reads) == script.SETTLE_READS
-    assert all("at 1 of our order" in line and "context none" in line for line in reads)
-    assert all("not the one that was on" in line for line in reads)  # it played out first
 
 
 def test_a_refused_command_says_what_spotify_reports_then_stops(

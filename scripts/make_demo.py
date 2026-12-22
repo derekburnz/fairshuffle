@@ -328,14 +328,14 @@ def main() -> int:
     card = picker.true_shuffle
     if card is None:
         raise SystemExit("The picker has no True Shuffle card")
-    # 2. True Shuffle: Up next turns random, and follows once the song playing now ends.
+    # 2. True Shuffle: Up next turns random at once while the song playing now plays on.
     film.say("Turn on True Shuffle", "One switch, here or in the tray menu.")
     film.hold(700)
     picker._hover_play(None)  # noqa: SLF001
     film.move_to_widget(card.switch)
     film.click()
-    # The film shows the order the moment the switch turns on (Derek, V1-22). In the app Up next
-    # follows Spotify, which gets the fair order when the song playing now ends (V1-5, V1-12).
+    # Up next shows the fair order the moment the switch turns on, as in the app, where
+    # FairShuffle keeps the next songs of the order in Spotify's queue (V1-22, V1-23).
     fair = shuffled(in_order[1:], Random(DEAL))  # noqa: S311  # a film, not a real shuffle
     toggle._set(ToggleStatus(ToggleState.ON))  # noqa: SLF001
     playing.show([in_order[0], *fair], 0, 0)

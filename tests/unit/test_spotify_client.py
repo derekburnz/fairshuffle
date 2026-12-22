@@ -178,6 +178,22 @@ def test_a_429_with_retry_after_waits_that_long_then_tries_again(
     assert waits == [3.0]
 
 
+def test_a_command_that_must_not_wait_is_handed_back_at_the_first_429(
+    spotify: responses.RequestsMock, client: SpotifyClient, waits: list[float]
+) -> None:
+    queue = "https://api.spotify.com/v1/me/player/queue"
+    spotify.post(queue, status=429, headers={"Retry-After": "3"})
+
+    with pytest.raises(RateLimited) as caught:
+        client.request("POST", "/me/player/queue", want_reply=False, wait_on_429=False)
+
+    assert caught.value.retry_after == 3.0
+    assert waits == []
+    assert len(spotify.calls) == 1  # not sent again after the wait
+    with pytest.raises(RateLimited):  # and nothing else goes out during Spotify's pause
+        client.get("/me")
+
+
 def test_a_429_without_retry_after_backs_off(
     spotify: responses.RequestsMock, client: SpotifyClient, waits: list[float]
 ) -> None:

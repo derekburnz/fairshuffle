@@ -6,14 +6,16 @@ that PC for a minute or two. Steps, each printed with PASS or FAIL:
 
 1. Spotify plays "Shuffle Test" with its own shuffle on, partway into a song (set up by the
    script, as a user would have it).
-2. True Shuffle is ticked through the app's own TrueShuffleController: shuffle off, and the
-   song on carries on in the playlist, untouched, with no jump back (V1-5). The script then
-   jumps near the song's end so the hand over comes soon: a song list then plays with no
-   context, from our first song.
-3. Next, Next, Previous, Pause and Resume in Spotify follow our order.
-4. Untick: Spotify's shuffle is back on and "Shuffle Test" plays from the song that was on.
-5. Tick again, let it hand over, then start the playlist again from Spotify while it is on: True
-   Shuffle stays on and deals that playlist a fresh order, the song on untouched (V1-6).
+2. True Shuffle is ticked through the app's own TrueShuffleController: shuffle off, the song on
+   carries on in the playlist, untouched, with no jump back (V1-5), and Spotify's Up next starts
+   with the first fair picks (V1-23).
+3. Next three times: each plays the next fair song inside the playlist, with nothing played
+   over it, and FairShuffle fills Up next back up. Pause and Resume keep the song and the queue.
+4. Untick: Spotify's shuffle is back on and the song on carries on. The fair songs left in
+   Spotify's queue are played through with Next, since no API takes them out.
+5. Tick again, then start the playlist again from Spotify while it is on: True Shuffle stays on,
+   the song on is untouched and Up next starts with fair picks. Notes whether Spotify kept its
+   queue when the playlist started again.
 6. The reason codes Spotify sends now (undocumented since 2026): a pause while paused and a
    command to a device that doesn't exist.
 7. The largest song list one play takes (sets shuffle/session.py MAX_SONGS): lists of the test
@@ -62,8 +64,6 @@ PROBE_SIZES = (100, 200, 300, 500, 750, 1000)
 START_AT_MS = 30_000  # step 1 starts partway into a song, as a listener would be
 SETTLE = 2.0  # seconds for Spotify's state to catch up with a command
 POLLS = 10  # reads of the player state while waiting for a change
-SETTLE_READS = 5  # step 2 reads the player this many times, SETTLE / 2 apart, and prints them
-NEAR_THE_END_MS = 5_000  # steps 2 and 5 jump this close to the song's end to bring the hand over
 START_POLLS = 40  # step 1 starts the playlist from idle, which can take Spotify longer
 # Words a Spotify URI is built from. Every other part of one is an ID or a user name.
 URI_WORDS = frozenset(
@@ -165,6 +165,7 @@ def live_check(
                 state = again
         return state
 
+    stranded = 0  # songs the check left in Spotify's queue, for the note if it stops early
     try:
         emit(f'1. Spotify plays "{TEST_PLAYLIST}" ({len(songs)} songs) with its own shuffle on')
         player.set_shuffle(client, True, device.id)
@@ -193,7 +194,7 @@ def live_check(
         on_before, at_before = song(state), state.progress_ms or 0
         report.note(f"Song on: {song_picture(client, songs=songs)}")
 
-        emit("2. Tick True Shuffle: the song on plays out, then our order takes over")
+        emit("2. Tick True Shuffle: the song on plays on, Up next turns fair at once")
         began = time.monotonic()
         toggle.toggle(True)
         ticked = toggle.status.state is ToggleState.ON
@@ -206,10 +207,7 @@ def live_check(
         sleep(SETTLE)
         state = player.playback_state(client)
         report.check("Spotify's shuffle is off", state is not None and not state.shuffle)
-        report.check(
-            "The playlist plays on until the song ends",
-            state is not None and state.context_uri == context,
-        )
+        report.check("The playlist plays on", state is not None and state.context_uri == context)
         report.check("The song that was on carries on", song(state) == on_before)
         progress = state.progress_ms if state is not None else None
         report.check(
@@ -217,79 +215,96 @@ def live_check(
             progress is not None and progress >= at_before,
             f"{at_before / 1000:.0f} s before, {(progress or 0) / 1000:.0f} s after",
         )
-        report.check("It is left out of our order", on_before not in session.order)
-        handed = hand_over_soon(client, toggle, device.id, sleep)
-        session = toggle.session
-        if session is None:
-            raise Stop("True Shuffle went off before its hand over, so the rest can't run.")
-        state = state_when(lambda s: s.context_uri is None and song(s) == session.order[0])
-        report.check("The hand over came at the song's end", handed and session.handed_over)
         report.check(
-            "A song list plays (no playlist context)",
-            state is not None and state.context_uri is None,
+            "It is left out of our order",
+            on_before not in session.order and on_before not in session.queued,
         )
-        report.check("From our first song", song(state) == session.order[0])
-        report.check("Spotify confirmed it", session.confirmed)
-        for read in range(SETTLE_READS):  # what Spotify reports over the next few seconds
-            report.note(
-                f"Read {read + 1}: "
-                + song_picture(client, songs=songs, order=session.order, before=on_before)
-            )
-            sleep(SETTLE / 2)
+        report.check(
+            "Up next starts with our fair picks (V1-23)",
+            fair_up_next(client, session),
+            f"{len(session.queued)} queued",
+        )
 
-        emit("3. Next, Next, Previous, Pause and Resume follow our order")
-        for expected in (1, 2):
-            player.next_track(client, device.id)
-            state = state_when(lambda s, n=expected: song(s) == session.order[n])
+        emit("3. Next plays the fair order, and FairShuffle keeps Up next full")
+        for step in (1, 2, 3):
+            expected = session.queued[0] if session.queued else None
+            on = next_song(client, toggle, device.id, sleep)
+            now = toggle.session
+            state = player.playback_state(client)
+            report.check(f"Next {step} plays the next fair song", on is not None and on == expected)
             report.check(
-                f"Next plays song {expected + 1} of our order",
-                song(state) == session.order[expected],
+                f"Next {step} stays in the playlist, nothing played over it",
+                state is not None and state.context_uri == context,
             )
-        player.previous_track(client, device.id)
-        state = state_when(lambda s: song(s) == session.order[1])
-        report.check("Previous plays song 2 again", song(state) == session.order[1])
+            report.check(
+                f"Next {step}: Up next is full of fair picks again",
+                now is not None
+                and len(now.queued) == min(true_shuffle.QUEUE_AHEAD, len(songs) - 1 - step)
+                and fair_up_next(client, now),
+                f"{len(now.queued) if now is not None else 0} queued",
+            )
+            if now is None:
+                stranded = len(session.queued)
+                raise Stop("True Shuffle went off, so the rest can't run.")
+            session = now
+        on_before_pause = song(player.playback_state(client))
         player.pause(client, device.id)
         sleep(SETTLE)
         player.resume(client, device.id)
         state = state_when(lambda s: s.is_playing)
         report.check(
-            "Pause and Resume keep our order",
-            state is not None and state.is_playing and true_shuffle.is_ours(state, session),
+            "Pause and Resume keep the song and the fair queue",
+            state is not None
+            and state.is_playing
+            and song(state) == on_before_pause
+            and fair_up_next(client, session),
         )
         on_at_untick = song(state)
+        stranded = leftover = len(session.queued)
 
         emit("4. Untick True Shuffle")
         toggle.toggle(False)
-        state = state_when(lambda s: s.context_uri == context)
+        state = state_when(lambda s: s.shuffle)
         report.check("True Shuffle turns off", toggle.status.state is ToggleState.OFF)
         back = state is not None and state.context_uri == context
-        report.check("The test playlist plays again", back)
+        report.check("The test playlist plays on", back)
         report.check("Spotify's shuffle is back on, as it was", state is not None and state.shuffle)
-        report.check("From the song that was on", song(state) == on_at_untick)
-
+        report.check("The song that was on carries on", song(state) == on_at_untick)
+        report.note(f"{leftover} fair songs stay in Spotify's queue (no API takes them out)")
         if not back:
             raise Stop("Spotify isn't playing the test playlist any more, so the rest can't run.")
+        skip_through(client, device.id, leftover, sleep)
+        stranded = 0
 
-        emit("5. Tick again, hand over, then start the playlist again in Spotify")
+        emit("5. Tick again, then start the playlist again in Spotify while it is on")
         toggle.toggle(True)
-        hand_over_soon(client, toggle, device.id, sleep)
         first = toggle.session
         player.play(client, context_uri=context, offset=0, device_id=device.id)
         state = state_when(lambda s: s.context_uri == context and s.item is not None)
+        if state is not None:
+            state = settled(state)
         restarted = song(state)
+        kept = first is not None and bool(first.queued) and fair_up_next(client, first)
+        report.note(
+            f"Starting the playlist again, Spotify {'kept' if kept else 'dropped'} the queued songs"
+        )
         toggle.watch_timer.timeout.emit()  # the look every few seconds, now
         now = toggle.session
         report.check("True Shuffle stays on", toggle.status.state is ToggleState.ON)
-        report.check(
-            "It deals the playlist a fresh order",
-            now is not None and now is not first and not now.handed_over,
-        )
         state = player.playback_state(client)
         report.check(
             "The song started in Spotify plays on, untouched",
             state is not None and state.context_uri == context and song(state) == restarted,
         )
+        report.check(
+            "Up next starts with fair picks again",
+            now is not None and bool(now.queued) and fair_up_next(client, now),
+        )
+        stranded = leftover = len(now.queued) if now is not None else 0
         toggle.toggle(False)
+        # Step 7 needs an empty queue, and Spotify can't take songs out of it: play them through.
+        skip_through(client, device.id, leftover, sleep)
+        stranded = 0
 
         emit("6. What Spotify sends back now (reason codes are undocumented)")
         player.pause(client, device.id)
@@ -345,6 +360,10 @@ def live_check(
     finally:
         toggle.watch_timer.stop()
         toggle.hand_over_timer.stop()
+        if toggle.session is not None:
+            stranded = len(toggle.session.queued)
+        if stranded:  # stopped early: Spotify can't take them out of its queue
+            emit(f"{stranded} songs are left in Spotify's queue: press Clear queue there.")
         for put_back in (
             lambda: player.pause(client, device.id),
             lambda: player.set_shuffle(client, shuffle_before, device.id),
@@ -355,24 +374,46 @@ def live_check(
     return report
 
 
-def hand_over_soon(
+def next_song(
     client: SpotifyClient,
     toggle: TrueShuffleController,
     device_id: str | None,
     sleep: Callable[[float], None],
-) -> bool:
-    """Jump near the end of the song playing out, then let the toggle's own look and hand over
-    run (their timers, fired now: the script has no event loop). True once it handed over."""
+) -> str | None:
+    """Press Next, then let the toggle's own look run (its timer, fired now: the script has no
+    event loop), which counts the song as heard and tops the queue up. The song on after it."""
+    player.next_track(client, device_id)
+    sleep(SETTLE)
+    toggle.watch_timer.timeout.emit()
     state = player.playback_state(client)
-    duration = state.item.duration_ms if state is not None and state.item is not None else None
-    if duration is None:
-        return False
-    player.seek(client, max(0, duration - NEAR_THE_END_MS), device_id)
-    sleep(SETTLE / 2)
-    toggle.watch_timer.timeout.emit()  # sets the hand over timer for the end of the song
-    toggle.hand_over_timer.timeout.emit()  # and fire it now; it waits for the end itself
-    session = toggle.session
-    return session is not None and session.handed_over
+    return state.item.uri if state is not None and state.item is not None else None
+
+
+def skip_through(
+    client: SpotifyClient, device_id: str | None, count: int, sleep: Callable[[float], None]
+) -> None:
+    """Press Next count times, a moment apart: plays the songs left in Spotify's queue through."""
+    for _ in range(count):
+        player.next_track(client, device_id)
+        sleep(SETTLE / 2)
+
+
+def fair_up_next(client: SpotifyClient, session: true_shuffle.Session) -> bool:
+    """Whether Spotify's Up next starts with the songs the session queued, in order."""
+    up_next = queued_songs(client)
+    return bool(session.queued) and up_next[: len(session.queued)] == list(session.queued)
+
+
+def queued_songs(client: SpotifyClient) -> list[str]:
+    """The URIs in the user's queue (GET /me/player/queue), next first. Compared, never printed."""
+    try:
+        data = client.get("/me/player/queue")
+    except SpotifyError:
+        return []
+    queue = data.get("queue") if isinstance(data, dict) else None
+    if not isinstance(queue, list):
+        return []
+    return [str(item.get("uri")) for item in queue if isinstance(item, dict)]
 
 
 def player_picture(client: SpotifyClient, context: str) -> str:

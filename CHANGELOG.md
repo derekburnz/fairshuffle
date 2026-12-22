@@ -11,6 +11,7 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 ### Changed
 
 - The README is much shorter: a download button, connecting to Spotify and the two ways to shuffle. The full instructions moved to [How to use FairShuffle](docs/how-to-use.md) and the developer part to [Developing FairShuffle](docs/development.md) (#241).
+- True Shuffle turns Spotify's Up next fair the moment it goes on, and the song playing keeps playing untouched. FairShuffle keeps the next 10 songs of the fair order in Spotify's queue and adds the next one as each song comes on, so Next follows the fair order straight away and every song you hear is fair. Before, the fair order only took over when the song playing ended. If Spotify won't take a song for its queue, the rest of the order takes over when the queued songs have played, as before (V1-23).
 - The demo video now shows True Shuffle first, with the songs up next turning random as it goes on, and Shuffle a playlist at the end (#241).
 
 ## [1.3.0] - 2026-12-22

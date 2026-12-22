@@ -52,6 +52,8 @@ def session(**changes: Any) -> true_shuffle.Session:
         "shuffle_was_on": True,
         "device_id": "fake-device-1",
         "waiting_on": "spotify:track:fakesong3",
+        # Spotify refused to queue: the V1-5 hand over at the song's end, unless a test says not
+        "queue_stopped": True,
     }
     values.update(changes)
     return true_shuffle.Session(**values)
@@ -68,19 +70,40 @@ class FakeSessions:
         self.started: list[true_shuffle.Session | None] = []  # the previous session of each
         self.stopped: list[true_shuffle.Session] = []
         self.handed: list[true_shuffle.Session] = []
+        self.topped_up: list[tuple[true_shuffle.Session, bool]] = []  # and check_queue
         self.start_result: object = session()
         self.stop_result: object = True
         self.hand_over_result: object = None  # None: the session, handed over
         self.seen: object = Look(Seen.PLAYING_OUT, ms_left=None)  # paused, by default
         self.wanted: list[bool] = []
+        self.start_wanted: list[Any] = []  # the still_wanted each start was given
+        self.top_up_wanted: list[Any] = []
 
     def start(
-        self, _client: object, previous: true_shuffle.Session | None = None
+        self,
+        _client: object,
+        previous: true_shuffle.Session | None = None,
+        still_wanted: Any = None,
     ) -> true_shuffle.Session:
         self.started.append(previous)
+        self.start_wanted.append(still_wanted)
         if isinstance(self.start_result, BaseException):
             raise self.start_result
         return self.start_result  # type: ignore[return-value]
+
+    def top_up(
+        self,
+        _client: object,
+        waiting: true_shuffle.Session,
+        check_queue: bool = False,
+        still_wanted: Any = None,
+    ) -> true_shuffle.Session:
+        """Spotify takes every song offered: the queue fills up to QUEUE_AHEAD."""
+        self.topped_up.append((waiting, check_queue))
+        self.top_up_wanted.append(still_wanted)
+        room = true_shuffle.QUEUE_AHEAD - len(waiting.queued)
+        added = waiting.order[:room]
+        return replace(waiting, order=waiting.order[len(added) :], queued=waiting.queued + added)
 
     def stop(self, _client: object, ended: true_shuffle.Session) -> bool:
         self.stopped.append(ended)
@@ -106,6 +129,7 @@ def sessions(monkeypatch: pytest.MonkeyPatch) -> FakeSessions:
     monkeypatch.setattr(true_shuffle, "start", fake.start)
     monkeypatch.setattr(true_shuffle, "stop", fake.stop)
     monkeypatch.setattr(true_shuffle, "hand_over", fake.hand_over)
+    monkeypatch.setattr(true_shuffle, "top_up", fake.top_up)
     monkeypatch.setattr(toggle_module, "_look", lambda _client, _session: fake.seen)
     return fake
 
@@ -164,9 +188,7 @@ def test_ticking_it_deals_an_order_for_the_end_of_the_song(
     assert states(seen) == [ToggleState.STARTING, ToggleState.ON]
     assert seen[-1].title == ON
     assert seen[-1].message is not None
-    assert "2 songs in a fair random order, from the end of the song playing now" in (
-        seen[-1].message
-    )
+    assert "2 songs in a fair random order, after the song playing now" in seen[-1].message
     assert sessions.started == [None]
     assert toggle.watch_timer.isActive()
     assert len(jobs.jobs) == 1  # and a first look at Spotify straight away
@@ -417,6 +439,28 @@ def test_a_hand_over_too_early_sets_the_timer_again(
     assert toggle.session is not None and not toggle.session.handed_over
 
 
+def test_while_queued_songs_are_still_to_come_no_hand_over_is_set(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.start_result = session(
+        queued=("spotify:track:fakesong4", "spotify:track:fakesong5"), queue_stopped=True
+    )
+    sessions.seen = Look(Seen.SONG_CHANGED, song="spotify:track:fakesong4", ms_left=3_000)
+
+    turned_on(toggle, jobs)
+
+    assert toggle.session is not None
+    assert toggle.session.queued == ("spotify:track:fakesong5",)
+    assert not toggle.hand_over_timer.isActive()  # the last queued song hands over
+
+    sessions.seen = Look(Seen.SONG_CHANGED, song="spotify:track:fakesong5", ms_left=3_000)
+    toggle.watch_timer.timeout.emit()
+    settle(jobs)
+
+    assert toggle.session.queued == ()
+    assert toggle.hand_over_timer.isActive()
+
+
 def test_a_song_that_comes_on_first_plays_out_instead(
     toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
 ) -> None:
@@ -428,6 +472,101 @@ def test_a_song_that_comes_on_first_plays_out_instead(
     assert toggle.session.waiting_on == "spotify:track:fakesong1"
     assert toggle.session.order == ("spotify:track:fakesong2",)
     assert toggle.hand_over_timer.interval() == 100_000 - HAND_OVER_EARLY_MS
+
+
+FAIR = tuple(f"spotify:track:fakesong{number}" for number in range(10, 25))
+
+
+def queueing(**changes: Any) -> true_shuffle.Session:
+    """A session as start() leaves it when Spotify takes every song: 10 queued, 5 to come."""
+    return session(order=FAIR[10:], queued=FAIR[:10], queue_stopped=False, **changes)
+
+
+def test_each_queued_song_that_comes_on_is_topped_up_with_no_hand_over(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.start_result = queueing()
+    sessions.seen = Look(Seen.SONG_CHANGED, song=FAIR[0], ms_left=3_000)
+
+    turned_on(toggle, jobs)
+    settle(jobs)
+
+    assert toggle.session is not None
+    assert toggle.session.waiting_on == FAIR[0]
+    assert toggle.session.queued == FAIR[1:11]  # back up to 10
+    assert [check for _, check in sessions.topped_up] == [False]
+    assert not toggle.hand_over_timer.isActive()
+    assert sessions.handed == []
+
+
+def test_unticked_during_a_top_up_the_worker_is_told_to_send_no_more(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.start_result = queueing()
+    sessions.seen = Look(Seen.SONG_CHANGED, song=FAIR[0], ms_left=3_000)
+    toggle.toggle(True)
+    jobs.release()  # the start
+    jobs.release()  # the first look, which asks for a top up
+    assert len(jobs.jobs) == 1 and sessions.topped_up == []
+
+    toggle.toggle(False)  # while the top up waits on its worker
+    settle(jobs)
+
+    [wanted] = sessions.top_up_wanted
+    assert wanted() is False
+
+
+def test_unticked_while_a_deal_waits_its_worker_is_told_to_send_nothing(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    toggle.toggle(True)
+    jobs.release()
+    [wanted] = sessions.start_wanted
+    assert wanted() is True  # still wanted while it runs
+
+    toggle.toggle(False)
+
+    assert wanted() is False
+
+
+def test_a_song_from_outside_the_queue_makes_the_top_up_check_spotifys_queue(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.start_result = queueing()
+    sessions.seen = Look(Seen.SONG_CHANGED, song="spotify:track:fakesong3", ms_left=3_000)
+
+    turned_on(toggle, jobs)
+    settle(jobs)
+
+    assert [check for _, check in sessions.topped_up] == [True]  # perhaps Clear queue
+
+
+def test_a_full_queue_with_the_same_song_on_needs_no_top_up(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    sessions.start_result = queueing()
+    sessions.seen = Look(Seen.PLAYING_OUT, ms_left=None)
+
+    turned_on(toggle, jobs)
+    settle(jobs)
+
+    assert sessions.topped_up == []
+
+
+def test_once_the_whole_order_has_played_the_playlist_gets_a_fresh_round(
+    toggle: TrueShuffleController, jobs: HeldJobs, sessions: FakeSessions
+) -> None:
+    last = session(order=(), queued=(), queue_stopped=False, waiting_on=FAIR[-1])
+    sessions.start_result = last
+    turned_on(toggle, jobs)  # the last song of the order is on
+    sessions.start_result = queueing(waiting_on="spotify:track:fakesong3")
+
+    sessions.seen = Look(Seen.SONG_CHANGED, song="spotify:track:fakesong3", ms_left=170_000)
+    toggle.watch_timer.timeout.emit()  # the playlist's own next song came on after it
+    settle(jobs)
+
+    assert sessions.started == [None, last]  # dealt again, after the song on now
+    assert toggle.session is not None and toggle.session.queued == FAIR[:10]
 
 
 def test_unticked_while_the_hand_over_waits_the_play_is_called_off(
@@ -592,9 +731,17 @@ def test_signing_out_turns_it_off_and_drops_a_late_result(
     ("changes", "expected"),
     [
         ({"order": ("spotify:track:fakesong1",)}, "1 song in"),
-        ({"left_for_later": 700}, "The other 700 wait for next time: start the playlist again"),
+        ({"left_for_later": 700}, "The other 700 wait for the next round, a fresh pick"),
         ({"skipped": 1}, "1 local or unavailable song was left out"),
         ({"skipped": 3}, "3 local or unavailable songs were left out"),
+        (
+            {"queued": ("spotify:track:fakesong4",) * 10},
+            "12 songs in a fair random order, after the song playing now. Spotify's Up next and "
+            "Next follow it straight away: FairShuffle keeps the next 10 songs in Spotify's queue.",
+        ),
+        ({"queued": ("spotify:track:fakesong4",)}, "keeps the next song in Spotify's queue."),
+        ({}, "Next and Previous in Spotify follow it once that song ends."),
+        ({"queue_stopped": False}, "Up next follows it in a moment, as FairShuffle queues"),
     ],
 )
 def test_the_on_message_says_what_happened(changes: dict[str, Any], expected: str) -> None:
