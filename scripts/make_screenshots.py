@@ -43,6 +43,7 @@ from fairshuffle.ui.playlists import PlaylistController  # noqa: E402
 from fairshuffle.ui.settings_window import SettingsWindow  # noqa: E402
 from fairshuffle.ui.setup_window import SetupWindow  # noqa: E402
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController  # noqa: E402
+from fairshuffle.ui.theme import ThemeController  # noqa: E402
 from fairshuffle.ui.tray import TrayIcon  # noqa: E402
 from fairshuffle.ui.true_shuffle import TrueShuffleController  # noqa: E402
 from fairshuffle.ui.updates import (  # noqa: E402
@@ -206,12 +207,14 @@ def main() -> int:
     shuffles = NoBackups(account, runner=run_now)  # type: ignore[arg-type]
     covers = CoverLoader(runner=run_now, fetch=made_up_cover)
     true_shuffle = TrueShuffleController(account, runner=run_now)  # type: ignore[arg-type]
+    theme = ThemeController()
     picker = PlaylistPicker(
         account,  # type: ignore[arg-type]
         lists,
         shuffles,
         covers=covers,
         true_shuffle=true_shuffle,
+        theme=theme,
         check_for_updates=lambda: None,  # shows the button; it asks nobody
     )
     picker.open_in_spotify = lambda: None  # type: ignore[method-assign]
@@ -272,7 +275,11 @@ def main() -> int:
     update_window.hide()
 
     settings = SettingsWindow(
-        shuffles, StartWithWindows(EXE, StandInRegistry()), lambda: None, updates=updates
+        shuffles,
+        StartWithWindows(EXE, StandInRegistry()),
+        lambda: None,
+        updates=updates,
+        theme=theme,
     )
     settings.open()
     save(shot(settings), "settings-window.png")

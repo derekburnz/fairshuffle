@@ -19,6 +19,7 @@ from fairshuffle.ui.playlists import PlaylistController
 from fairshuffle.ui.settings_window import SettingsWindow
 from fairshuffle.ui.setup_window import SetupWindow
 from fairshuffle.ui.shuffle import Action, Finished, ShuffleController
+from fairshuffle.ui.theme import ThemeController
 from fairshuffle.ui.true_shuffle import ToggleState, ToggleStatus, TrueShuffleController
 from fairshuffle.ui.updates import UpdateController, UpdateWindow
 from fairshuffle.update.release import Release
@@ -95,6 +96,7 @@ class TrayIcon(QSystemTrayIcon):
         offer_setup: bool = True,
         updates: UpdateController | None = None,
         now_playing: NowPlayingController | None = None,
+        theme: ThemeController | None = None,
     ) -> None:
         super().__init__(parent)
         self._startup = startup
@@ -123,6 +125,7 @@ class TrayIcon(QSystemTrayIcon):
         self._shuffles = shuffles
         self._true_shuffle = true_shuffle
         self._now_playing = now_playing
+        self._theme = theme
         self._about_box: QMessageBox | None = None
         self._updates = updates
         self._update_window: UpdateWindow | None = None
@@ -217,7 +220,7 @@ class TrayIcon(QSystemTrayIcon):
             startup = self._startup if self._startup is not None else StartWithWindows()
             change_app = self.show_setup if self._account is not None else None
             self._settings_window = SettingsWindow(
-                self._shuffles, startup, change_app, updates=self._updates
+                self._shuffles, startup, change_app, updates=self._updates, theme=self._theme
             )
         self._settings_window.open()
 
@@ -276,6 +279,7 @@ class TrayIcon(QSystemTrayIcon):
                 now_playing=self._now_playing,
                 check_for_updates=self.show_updates if self._updates is not None else None,
                 updates=self._updates,
+                theme=self._theme,
             )
         self._picker.open()
 
