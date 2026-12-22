@@ -3,12 +3,12 @@
     uv run --group docs python scripts/make_demo.py
 
 The story: play a playlist, turn on True Shuffle and see the songs up next change to a fair random
-order, then, briefly, Shuffle the playlist itself. It is drawn like the screenshots (P8-5, make_screenshots.py): the
-playlists, songs and covers are made up, nothing signs in, calls Spotify or shows the desktop, and
-the mouse pointer is painted on. Every song starts with its place in the playlist, so the change
-from 1, 2, 3 to a random order is easy to see. The random order is dealt by FairShuffle's own
-shuffle engine from a fixed seed, so every run draws the same film; the app itself deals from the
-system's secure random numbers.
+order, then, briefly, Shuffle the playlist itself. It is drawn like the screenshots (P8-5,
+make_screenshots.py): the playlists, songs and covers are made up, nothing signs in, calls Spotify
+or shows the desktop, and the mouse pointer is painted on. Every song starts with its place in the
+playlist, so the change from 1, 2, 3 to a random order is easy to see. The random order is dealt by
+FairShuffle's own shuffle engine from a fixed seed, so every run draws the same film; the app
+itself deals from the system's secure random numbers.
 
 Run it on Windows for the look the app has there. The size is the same on every PC, whatever its
 display scale.
