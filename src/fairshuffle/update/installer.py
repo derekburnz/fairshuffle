@@ -45,6 +45,16 @@ INSTALLER_ARGS = (
     "/RELAUNCH=1",  # read by fairshuffle.iss: start the new copy when done
 )
 UNINSTALLER = "unins000.exe"  # Inno Setup puts it beside the app it installed
+# Windows' error when an Application Control policy, such as Smart App Control, refuses a file
+# ("An Application Control policy has blocked this file"). Smart App Control has no per-app
+# exception and lets an unknown app run only when it is code signed.
+APP_CONTROL_BLOCKED = 4551
+SMART_APP_CONTROL = (
+    "Windows' Smart App Control blocked the installer because FairShuffle isn't code signed yet, "
+    "and it blocks a downloaded copy too. To update, turn Smart App Control off in Windows "
+    "Security > App & browser control, press Update now again, then turn it back on."
+)
+NOT_STARTED = "Windows didn't let the installer start. Download it from the release page instead."
 
 Progress = Callable[[int, int], None]  # bytes so far, bytes in all
 Cancelled = Callable[[], bool]
@@ -141,11 +151,17 @@ def start_installer(installer: Path, popen: Callable[..., object] = subprocess.P
     try:
         popen([str(installer), *INSTALLER_ARGS], close_fds=True, creationflags=flags)
     except OSError as error:
-        # Smart App Control or antivirus can refuse an unsigned installer here.
-        log.warning("Update: Windows didn't start the installer (%s)", type(error).__name__)
-        raise UpdateFailed(
-            "Windows didn't let the installer start. Download it from the release page instead."
-        ) from None
+        # Smart App Control or antivirus can refuse an unsigned installer here. The Windows error
+        # number says which; the message itself can hold the path, so it isn't logged.
+        code = getattr(error, "winerror", None)
+        log.warning(
+            "Update: Windows didn't start the installer (%s, WinError %s)",
+            type(error).__name__,
+            code,
+        )
+        if code == APP_CONTROL_BLOCKED:
+            raise UpdateFailed(SMART_APP_CONTROL) from None
+        raise UpdateFailed(NOT_STARTED) from None
 
 
 _CHANGED = "The download didn't match the release on GitHub, so FairShuffle didn't install it."

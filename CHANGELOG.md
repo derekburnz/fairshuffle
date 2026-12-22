@@ -4,6 +4,10 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Fixed
+
+- When Windows' Smart App Control blocks the installer, the update window now says so and how to update, instead of pointing at the release page, whose download is blocked too. The log records the Windows error number (V1-27, #257).
+
 ## [1.4.0] - 2026-12-22
 
 A volume slider in the now playing panel.

@@ -12,7 +12,7 @@ Spotify's own shuffle is not a plain random shuffle, so the same songs keep comi
 
 Press **Download for Windows** at the top, then run the file. FairShuffle opens when it's done. No admin rights needed.
 
-If Windows says "Windows protected your PC", pick **More info**, then **Run anyway**. The app isn't code signed yet.
+If Windows says "Windows protected your PC", pick **More info**, then **Run anyway**. The app isn't code signed yet. If Smart App Control blocks it, see [Windows blocks FairShuffle](docs/how-to-use.md).
 
 You need Windows 10 or 11 (64-bit) and Spotify Premium.
 
