@@ -86,6 +86,7 @@ Spotify changed the Web API heavily in 2026 and model training data is out of da
 | `docs/architecture.md` | How the app is built today: modules, threads, sign-in and shuffle flows, where data lives |
 | `docs/how-to-use.md` | The full user guide the README links to |
 | `docs/development.md` | Developer setup, building the .exe, drawing the demo and screenshots |
+| `docs/code-signing-policy.md` | Code signing policy for SignPath Foundation (V1-27): what is signed, roles, privacy |
 | `docs/spotify-setup.md` | How to register your own Spotify developer app and fill in `.env` |
 
 ## Current status
