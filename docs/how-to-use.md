@@ -59,11 +59,13 @@ With **True Shuffle** off, the playlist plays from track 1 with Spotify's shuffl
 
 ## Now playing
 
-The picker's right side shows what Spotify is playing: the cover, title, artist and time, with **Previous**, **Play** or **Pause** and **Next** buttons and the songs up next. It follows whatever Spotify plays on any of your devices, True Shuffle included.
+The picker's right side shows what Spotify is playing: the cover, title, artist and time, with **Previous**, **Play** or **Pause** and **Next** buttons, a volume slider and the songs up next. It follows whatever Spotify plays on any of your devices, True Shuffle included.
 
-![The picker with the now playing panel: Midnight Avenue by Nova Reyes, 1:24 of 3:41, and five songs up next](screenshots/now-playing.png)
+![The picker with the now playing panel: Midnight Avenue by Nova Reyes, 1:24 of 3:41, a volume slider under the buttons and four songs up next](screenshots/now-playing.png)
 
-The **Now playing** button by "Your playlists" hides or shows the panel, and FairShuffle remembers which. The buttons need Spotify Premium, and the panel asks Spotify what is playing only while it is on screen. Click the Spotify logo under it to open the song in Spotify.
+The **Now playing** button by "Your playlists" hides or shows the panel, and FairShuffle remembers which. The buttons and the slider need Spotify Premium, and the panel asks Spotify what is playing only while it is on screen. Click the Spotify logo under it to open the song in Spotify.
+
+The slider under the buttons sets Spotify's own volume on the device that is playing, not the Windows volume. Drag it, click anywhere on its track or use the arrow keys. It is greyed when that device keeps its own volume, as phones and some speakers do.
 
 ## Settings
 

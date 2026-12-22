@@ -4,6 +4,10 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+
+- A volume slider in the now playing panel, under **Previous**, **Play** or **Pause** and **Next**. It sets Spotify's volume on the device that is playing, not the Windows volume, and a click on its track goes straight to that volume. The speaker beside it is crossed out at 0. Some devices, such as phones, keep their own volume: the slider is greyed for those. Needs Spotify Premium, like the buttons (V1-25).
+
 ## [1.3.1] - 2026-12-22
 
 True Shuffle's Up next turns fair the moment it goes on, a much shorter README with a one-click download, and a new demo video.

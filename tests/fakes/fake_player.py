@@ -13,7 +13,8 @@ playlist context reads the fake playlist's songs. It serves:
   queue with no device;
 - PUT /me/player/shuffle?state=true|false, PUT /me/player/play (context_uri with
   offset.position, or uris, or no body to resume), PUT /me/player/pause, PUT /me/player/seek,
-  POST /me/player/queue?uri=..., POST /me/player/next and POST /me/player/previous: 204;
+  PUT /me/player/volume?volume_percent=0..100, POST /me/player/queue?uri=..., POST
+  /me/player/next and POST /me/player/previous: 204;
 
 Like Spotify, songs in the user's queue play before the rest of the context (or song list), the
 context stays the same while they play, and a play keeps the queue.
@@ -57,6 +58,8 @@ class FakeDevice:
     type: str = "Computer"
     is_active: bool = True
     is_restricted: bool = False
+    volume_percent: int | None = 50
+    supports_volume: bool = True
 
 
 @dataclass
@@ -211,6 +214,16 @@ class FakePlayer:
                 return _error(400, "Invalid uri")
             self.queue.append(uri)
             return _done()
+        if method == "PUT" and rest == "/volume":
+            volume = call.query.get("volume_percent", [""])[0]
+            if not volume.isdigit() or int(volume) > 100:
+                return _error(400, "Invalid volume_percent")
+            device = self.active
+            if device is None or not device.supports_volume:
+                # Not documented: what the API is known to send for a device with its own volume.
+                return _error(403, "Player command failed: Cannot control device volume")
+            device.volume_percent = int(volume)
+            return _done()
         if method == "POST" and rest in ("/next", "/previous"):
             self._skip(1 if rest == "/next" else -1)
             return _done()
@@ -320,8 +333,8 @@ def _device_json(device: FakeDevice) -> dict[str, Any]:
         "is_active": device.is_active,
         "is_restricted": device.is_restricted,
         "is_private_session": False,
-        "volume_percent": 50,
-        "supports_volume": True,
+        "volume_percent": device.volume_percent,
+        "supports_volume": device.supports_volume,
     }
 
 

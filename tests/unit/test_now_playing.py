@@ -10,8 +10,8 @@ import pytest
 import responses
 from fakes.fake_player import FakePlayer
 from fakes.ui_fakes import FakeAccount, HeldJobs
-from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QPalette
+from PySide6.QtCore import QObject, QPoint, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication, QToolButton
 from pytestqt.qtbot import QtBot
 
@@ -29,6 +29,7 @@ from fairshuffle.ui.now_playing import (
     MAIN_BUTTON,
     NEEDS_PLAYBACK_SIGN_IN,
     NEXT_TIP,
+    NO_VOLUME_TIP,
     NOT_SIGNED_IN,
     NOTHING_PLAYING,
     PANEL_WIDTH,
@@ -39,6 +40,12 @@ from fairshuffle.ui.now_playing import (
     QUEUE_EVERY,
     SETTLE_MS,
     SMALL_BUTTON,
+    VOLUME_HOLD_MS,
+    VOLUME_ICON,
+    VOLUME_PAGE,
+    VOLUME_SEND_MS,
+    VOLUME_STEP,
+    VOLUME_TIP,
     Command,
     NowPlayingController,
     NowPlayingPanel,
@@ -47,6 +54,7 @@ from fairshuffle.ui.now_playing import (
     Symbol,
     button_style,
     minutes,
+    speaker_pixmap,
     symbol_pixmap,
 )
 
@@ -326,6 +334,216 @@ def test_song_titles_stay_out_of_the_status_repr(fake: FakePlayer, account: Fake
     assert "Fake Artist" not in repr(panel.status)
 
 
+# The volume slider's side of the controller (V1-25) ----------------------------------------------
+
+
+def volumes_sent(fake: FakePlayer) -> list[str]:
+    return [
+        call.query["volume_percent"][0]
+        for call in fake.commands()
+        if call.path.endswith("/me/player/volume")
+    ]
+
+
+def gap_over(panel: NowPlayingController) -> None:
+    """What the volume timer does when VOLUME_SEND_MS has passed since the last change went out."""
+    panel.volume_timer.stop()
+    panel.volume_timer.timeout.emit()
+
+
+def test_a_look_reads_the_volume_and_whether_it_can_change(
+    fake: FakePlayer, account: FakeAccount
+) -> None:
+    playing(fake, account)
+    fake.devices[0].volume_percent = 64
+    panel = controller(account)
+
+    panel.watch(True)
+    assert (panel.status.volume, panel.status.can_set_volume) == (64, True)
+
+    fake.devices[0].supports_volume = False  # a phone or a speaker with its own volume buttons
+    panel.look()
+    assert (panel.status.volume, panel.status.can_set_volume) == (64, False)
+
+
+def test_the_slider_sets_spotifys_volume_at_once(fake: FakePlayer, account: FakeAccount) -> None:
+    playing(fake, account)
+    panel = controller(account)
+    panel.watch(True)
+    shown: list[PanelStatus] = []
+    panel.status_changed.connect(shown.append)
+    fake.calls.clear()
+
+    panel.set_volume(30)
+
+    assert fake.devices[0].volume_percent == 30
+    call = fake.commands()[-1]
+    assert (call.method, call.path) == ("PUT", "/v1/me/player/volume")
+    assert call.query == {"volume_percent": ["30"], "device_id": ["fake-device-1"]}
+    assert panel.status.volume == 30
+    assert not panel.status.busy
+    assert shown == []  # the slider already shows it: no redraw of the panel for each step
+    assert gets(fake) == []  # and no extra read to find the device
+
+
+def test_a_drag_sends_only_the_newest_volume(fake: FakePlayer, account: FakeAccount) -> None:
+    playing(fake, account)
+    jobs = HeldJobs()
+    panel = controller(account, jobs)
+    panel.watch(True)
+    jobs.release()  # the first look
+
+    for percent in (10, 20, 30, 40):
+        panel.set_volume(percent)
+    assert len(jobs.jobs) == 1  # the first went out, the rest wait for it
+
+    jobs.release()
+    assert volumes_sent(fake) == ["10"]
+    assert panel.volume_timer.isActive() and panel.volume_timer.interval() == VOLUME_SEND_MS
+    assert jobs.jobs == []  # 40 waits for the gap since the last one
+
+    gap_over(panel)
+    jobs.release()
+    assert volumes_sent(fake) == ["10", "40"]  # 20 and 30 never left the app
+    assert fake.devices[0].volume_percent == 40
+    gap_over(panel)
+    assert jobs.jobs == []  # nothing left to send
+
+
+def test_a_slow_volume_change_is_never_overtaken(fake: FakePlayer, account: FakeAccount) -> None:
+    playing(fake, account)
+    jobs = HeldJobs()
+    panel = controller(account, jobs)
+    panel.watch(True)
+    jobs.release()
+
+    panel.set_volume(10)
+    panel.set_volume(40)
+    gap_over(panel)  # the gap is over, but 10 is still on its way
+    assert len(jobs.jobs) == 1
+
+    jobs.release()  # 10 is back: 40 goes out right away
+    assert len(jobs.jobs) == 1
+    jobs.release()
+    assert volumes_sent(fake) == ["10", "40"]
+
+
+def test_spotifys_old_answer_does_not_pull_the_slider_back(
+    fake: FakePlayer, account: FakeAccount
+) -> None:
+    playing(fake, account)
+    panel = controller(account)
+    panel.watch(True)
+
+    panel.set_volume(30)
+    assert panel.volume_hold_timer.isActive()
+    assert panel.volume_hold_timer.interval() == VOLUME_HOLD_MS
+    fake.devices[0].volume_percent = 50  # Spotify still says the volume from before
+    panel.look()
+    assert panel.status.volume == 30
+
+    panel.volume_hold_timer.stop()  # later, a volume set in the Spotify app itself is believed
+    fake.devices[0].volume_percent = 80
+    panel.look()
+    assert panel.status.volume == 80
+
+
+def test_a_refused_volume_says_why_and_the_slider_goes_back(
+    fake: FakePlayer, account: FakeAccount
+) -> None:
+    playing(fake, account)
+    jobs = HeldJobs()
+    panel = controller(account, jobs)
+    panel.watch(True)
+    jobs.release()
+    fake.premium = False
+
+    panel.set_volume(30)
+    panel.set_volume(35)  # still waiting when the refusal comes back
+    jobs.release()
+
+    assert panel.status.message == player.PREMIUM
+    assert panel.settle_timer.isActive()
+    assert not panel.volume_hold_timer.isActive()
+    gap_over(panel)
+    assert jobs.jobs == []  # what was waiting is dropped, not sent after a refusal
+    assert volumes_sent(fake) == ["30"]
+    panel.look()  # what the settle timer does
+    jobs.release()
+    assert panel.status.volume == 50
+
+    fake.premium = True
+    panel.set_volume(40)
+    jobs.release()
+    assert fake.devices[0].volume_percent == 40
+    assert panel.status.message is None  # a change that worked clears the old refusal
+
+
+def test_volume_does_nothing_when_it_cannot(fake: FakePlayer, account: FakeAccount) -> None:
+    panel = controller(account)
+    panel.watch(True)
+    panel.set_volume(30)  # nothing is playing
+    assert fake.commands() == []
+
+    playing(fake, account)
+    fake.devices[0].supports_volume = False
+    panel.look()
+    panel.set_volume(30)  # the device keeps its own volume
+    assert fake.commands() == []
+    assert panel.status.volume == 50
+
+
+def test_a_volume_past_the_ends_is_pulled_in(fake: FakePlayer, account: FakeAccount) -> None:
+    playing(fake, account)
+    panel = controller(account)
+    panel.watch(True)
+
+    panel.set_volume(140)
+    panel.set_volume(-5)
+    gap_over(panel)
+
+    assert volumes_sent(fake) == ["100", "0"]
+
+
+def test_the_buttons_still_work_while_the_volume_changes(
+    fake: FakePlayer, account: FakeAccount
+) -> None:
+    playing(fake, account)
+    jobs = HeldJobs()
+    panel = controller(account, jobs)
+    panel.watch(True)
+    jobs.release()
+
+    panel.set_volume(30)
+    assert not panel.status.busy  # the volume doesn't grey Previous, Play and Next
+    panel.press(Command.NEXT)
+    assert len(jobs.jobs) == 2
+
+    jobs.release()
+    jobs.release()
+    assert fake.position == 1
+    assert fake.devices[0].volume_percent == 30
+
+
+def test_a_sign_out_drops_a_volume_change_under_way(fake: FakePlayer, account: FakeAccount) -> None:
+    playing(fake, account)
+    jobs = HeldJobs()
+    panel = controller(account, jobs)
+    panel.watch(True)
+    jobs.release()
+    panel.set_volume(30)
+    panel.set_volume(60)
+
+    account.sign_out()
+    jobs.release()
+
+    assert panel.status.state is PanelState.NOT_SIGNED_IN
+    assert panel.status.volume is None
+    assert not panel.volume_timer.isActive()
+    assert not panel.volume_hold_timer.isActive()
+    assert jobs.jobs == []  # 60 is not sent for the account that signed out
+
+
 # The panel -----------------------------------------------------------------------------------
 
 
@@ -339,12 +557,16 @@ class FakePanelController(QObject):
         self.status = PanelStatus(PanelState.NOTHING_PLAYING, message=NOTHING_PLAYING)
         self.pressed: list[Command] = []
         self.watched: list[bool] = []
+        self.volumes: list[int] = []
 
     def press(self, command: Command) -> None:
         self.pressed.append(command)
 
     def watch(self, on: bool) -> None:
         self.watched.append(on)
+
+    def set_volume(self, percent: int) -> None:
+        self.volumes.append(percent)
 
     def show(self, status: PanelStatus) -> None:
         self.status = status
@@ -662,3 +884,138 @@ def test_the_play_button_is_the_biggest(panel: NowPlayingPanel) -> None:
     assert panel.next_button.width() == panel.previous_button.width() == SMALL_BUTTON
     assert MAIN_BUTTON > SMALL_BUTTON
     assert f"border-radius: {MAIN_BUTTON // 2}px" in button_style(MAIN_BUTTON)  # a circle
+
+
+# The volume slider (V1-25) ------------------------------------------------------------------------
+
+
+def test_the_slider_shows_spotifys_volume(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    panel.show()
+    assert not panel.volume_row.isVisible()  # nothing is playing
+
+    fake_controller.show(playing_status(volume=64, can_set_volume=True))
+
+    assert panel.volume_row.isVisible()
+    assert panel.volume_slider.isEnabled()
+    assert (panel.volume_slider.minimum(), panel.volume_slider.maximum()) == (0, 100)
+    assert panel.volume_slider.value() == 64
+    assert panel.volume_slider.toolTip() == "Volume in Spotify: 64%"
+    assert panel.volume_slider.accessibleName() == "Volume"
+    assert panel.volume_slider.accessibleDescription() == "Volume in Spotify: 64%"
+    assert fake_controller.volumes == []  # showing Spotify's volume is not a change of ours
+
+
+def test_moving_the_slider_sets_the_volume(
+    qtbot: QtBot, panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    panel.show()
+    fake_controller.show(playing_status(volume=64, can_set_volume=True))
+
+    panel.volume_slider.setValue(30)  # what a drag does at each step
+    qtbot.keyClick(panel.volume_slider, Qt.Key.Key_Right)
+    qtbot.keyClick(panel.volume_slider, Qt.Key.Key_PageUp)
+
+    assert fake_controller.volumes == [30, 30 + VOLUME_STEP, 30 + VOLUME_STEP + VOLUME_PAGE]
+    assert panel.volume_slider.toolTip() == VOLUME_TIP.format(percent=42)
+
+
+def test_a_click_on_the_track_goes_there(
+    qtbot: QtBot, panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    panel.show()
+    fake_controller.show(playing_status(volume=10, can_set_volume=True))
+    slider = panel.volume_slider
+    spot = QPoint(round(slider.width() * 0.75), slider.height() // 2)
+
+    qtbot.mouseClick(slider, Qt.MouseButton.LeftButton, pos=spot)
+
+    # Three quarters along, give or take the handle's width in this Windows style: not one page
+    # step up from 10, which is all Qt's own slider does for a click on the track.
+    assert 65 <= slider.value() <= 85
+    assert fake_controller.volumes[-1] == slider.value()
+    assert not slider.isSliderDown()
+
+
+def test_a_device_with_its_own_volume_greys_the_slider(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    panel.show()
+
+    fake_controller.show(playing_status(volume=64, can_set_volume=False))
+
+    assert panel.volume_row.isVisible()
+    assert not panel.volume_slider.isEnabled()
+    assert panel.volume_slider.value() == 64
+    assert panel.volume_slider.toolTip() == NO_VOLUME_TIP
+    assert panel.volume_icon.toolTip() == NO_VOLUME_TIP
+
+
+def test_spotifys_answer_does_not_move_a_slider_that_is_held(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    fake_controller.show(playing_status(volume=64, can_set_volume=True))
+
+    panel.volume_slider.setSliderDown(True)
+    fake_controller.show(playing_status(volume=20, can_set_volume=True))
+    assert panel.volume_slider.value() == 64
+
+    panel.volume_slider.setSliderDown(False)
+    fake_controller.show(playing_status(volume=20, can_set_volume=True))
+    assert panel.volume_slider.value() == 20
+    assert fake_controller.volumes == []
+
+
+def test_an_unknown_volume_leaves_the_slider_where_it_was(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    fake_controller.show(playing_status(volume=64, can_set_volume=True))
+
+    fake_controller.show(playing_status(volume=None, can_set_volume=True))
+
+    assert panel.volume_slider.value() == 64
+
+
+def ink(pixmap: QPixmap) -> list[QColor]:
+    image = pixmap.toImage()
+    return [
+        image.pixelColor(x, y)
+        for x in range(image.width())
+        for y in range(image.height())
+        if image.pixelColor(x, y).alpha() == 255
+    ]
+
+
+def test_the_speaker_is_crossed_out_at_zero(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    fake_controller.show(playing_status(volume=40, can_set_volume=True))
+    loud = panel.volume_icon.pixmap().toImage()
+
+    panel.volume_slider.setValue(0)
+    muted = panel.volume_icon.pixmap().toImage()
+
+    assert muted != loud
+    ratio = panel.devicePixelRatioF()
+    assert muted == speaker_pixmap(VOLUME_ICON, ratio, text_colour(panel), muted=True).toImage()
+    assert fake_controller.volumes == [0]
+
+
+def text_colour(panel: NowPlayingPanel) -> QColor:
+    return panel.palette().color(QPalette.ColorGroup.Active, QPalette.ColorRole.WindowText)
+
+
+@pytest.mark.parametrize(("window", "text"), [("#202020", "#ffffff"), ("#f3f3f3", "#1a1a1a")])
+def test_the_speaker_takes_the_windows_text_colour(
+    panel: NowPlayingPanel, fake_controller: FakePanelController, window: str, text: str
+) -> None:
+    fake_controller.show(playing_status(volume=40, can_set_volume=True))
+    palette = QPalette(panel.palette())
+    palette.setColor(QPalette.ColorRole.Window, QColor(window))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor(text))
+
+    panel.setPalette(palette)  # what a switch between light and dark mode does
+
+    drawn = ink(panel.volume_icon.pixmap())
+    assert drawn and all(colour == QColor(text) for colour in drawn)
