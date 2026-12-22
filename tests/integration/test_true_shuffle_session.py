@@ -377,17 +377,20 @@ def test_a_song_taken_out_of_spotifys_queue_never_makes_it_queue_more_and_more(
         assert len(app.queue) <= AHEAD  # Spotify can't take extra songs out again
 
 
+@pytest.mark.parametrize("ahead", [2, 12, 25])
 def test_songs_the_user_queued_ahead_of_ours_never_make_it_queue_more_and_more(
-    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer, ahead: int
 ) -> None:
     session = start(client)
-    theirs = [song for song in SONGS if song not in queued_now() and song != NOW][:2]
-    app.queue[:0] = theirs  # two songs of the same playlist the user queued first
+    theirs = [song for song in SONGS if song not in expected_order()[:60] and song != NOW]
+    theirs = theirs[:ahead]
+    app.queue[:0] = theirs  # songs of the same playlist the user queued first
 
-    for _ in range(5):
+    for _ in range(40):
         session = play_next(client, app, session)
         assert len(app.queue) <= AHEAD + len(theirs)
     assert session.queued == tuple(app.queue[-len(session.queued) :])
+    assert len(session.queued) == AHEAD
 
 
 def test_without_spotifys_queue_the_song_on_counts_as_heard_through_it(
