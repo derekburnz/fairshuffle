@@ -11,8 +11,8 @@ import responses
 from fakes.fake_player import FakePlayer
 from fakes.ui_fakes import FakeAccount, HeldJobs
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QColor, QIcon, QImage, QPalette
+from PySide6.QtWidgets import QApplication, QToolButton
 from pytestqt.qtbot import QtBot
 
 from fairshuffle.auth.oauth import SpotifyAuth, Tokens
@@ -21,6 +21,12 @@ from fairshuffle.spotify import player
 from fairshuffle.spotify.client import API_BASE, SpotifyClient, new_session
 from fairshuffle.ui.covers import CoverLoader
 from fairshuffle.ui.now_playing import (
+    BUTTON_BORDER,
+    BUTTON_FILL,
+    BUTTON_OFF_SYMBOL,
+    BUTTON_PRESSED,
+    BUTTON_SYMBOL,
+    MAIN_BUTTON,
     NEEDS_PLAYBACK_SIGN_IN,
     NEXT_TIP,
     NOT_SIGNED_IN,
@@ -32,12 +38,16 @@ from fairshuffle.ui.now_playing import (
     PREVIOUS_TIP,
     QUEUE_EVERY,
     SETTLE_MS,
+    SMALL_BUTTON,
     Command,
     NowPlayingController,
     NowPlayingPanel,
     PanelState,
     PanelStatus,
+    Symbol,
+    button_style,
     minutes,
+    symbol_pixmap,
 )
 
 SONGS = [f"spotify:track:fakesong{number}" for number in range(1, 8)]
@@ -530,3 +540,125 @@ def test_a_failed_command_is_shown_under_the_song(
 )
 def test_minutes(ms: int | None, text: str) -> None:
     assert minutes(ms) == text
+
+
+# The playback buttons: white with an outline and dark symbols in light and dark mode (V1-17)
+
+
+def symbol_image(symbol: Symbol, colour: str = BUTTON_SYMBOL, side: int = 22) -> QImage:
+    return symbol_pixmap(symbol, side, 1.0, colour).toImage()
+
+
+def icon_image(button: QToolButton, mode: QIcon.Mode = QIcon.Mode.Normal) -> QImage:
+    size = button.iconSize()
+    return button.icon().pixmap(size, 1.0, mode).toImage()
+
+
+@pytest.mark.parametrize("window", ["#202020", "#f3f3f3"], ids=["dark", "light"])
+def test_the_buttons_are_white_on_a_dark_and_a_light_window(
+    panel: NowPlayingPanel, fake_controller: FakePanelController, window: str
+) -> None:
+    palette = QPalette(panel.palette())
+    palette.setColor(QPalette.ColorRole.Window, QColor(window))
+    palette.setColor(QPalette.ColorRole.Button, QColor(window))
+    panel.setPalette(palette)
+    panel.show()
+    fake_controller.show(playing_status())
+
+    for button in (panel.previous_button, panel.play_button, panel.next_button):
+        image = button.grab().toImage()
+        # Just inside the top of the circle, clear of the symbol in the middle.
+        fill = image.pixelColor(image.width() // 2, round(image.height() * 0.12))
+        assert fill.lightness() >= QColor(BUTTON_PRESSED).lightness()
+        style = button.styleSheet()
+        assert f"background-color: {BUTTON_FILL}" in style
+        assert f"border: 1px solid {BUTTON_BORDER}" in style
+        # The symbol is dark whatever the window's colours are.
+        symbol = icon_image(button)
+        dark = [
+            symbol.pixelColor(x, y)
+            for x in range(symbol.width())
+            for y in range(symbol.height())
+            if symbol.pixelColor(x, y).alpha() == 255
+        ]
+        assert dark and all(colour.lightness() < 60 for colour in dark)
+
+
+def test_the_outline_shows_on_a_light_window() -> None:
+    fill, border = QColor(BUTTON_FILL), QColor(BUTTON_BORDER)
+
+    assert fill == QColor("white")
+    assert contrast(fill, border) >= 3.0  # WCAG's floor for the outline of a control
+    assert contrast(fill, QColor(BUTTON_SYMBOL)) >= 4.5
+    assert contrast(QColor("#f3f3f3"), border) >= 3.0  # against a light window too
+
+
+def contrast(first: QColor, second: QColor) -> float:
+    def luminance(colour: QColor) -> float:
+        def channel(value: float) -> float:
+            return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+        return (
+            0.2126 * channel(colour.redF())
+            + 0.7152 * channel(colour.greenF())
+            + 0.0722 * channel(colour.blueF())
+        )
+
+    lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def test_each_symbol_has_its_own_shape() -> None:
+    images = [symbol_image(symbol) for symbol in Symbol]
+
+    for index, image in enumerate(images):
+        assert all(image != other for other in images[index + 1 :])
+    middle = 11
+    assert symbol_image(Symbol.PLAY).pixelColor(middle, middle).alpha() == 255  # a solid triangle
+    assert symbol_image(Symbol.PAUSE).pixelColor(middle, middle).alpha() == 0  # the gap
+    assert symbol_image(Symbol.PAUSE).pixelColor(7, middle).alpha() == 255  # its left bar
+    # Next's triangle narrows to the right, toward its bar; Previous's narrows to the left.
+    left, right = 8, 13
+    next_song, previous = symbol_image(Symbol.NEXT), symbol_image(Symbol.PREVIOUS)
+    assert column_ink(next_song, right) < column_ink(next_song, left)
+    assert column_ink(previous, left) < column_ink(previous, right)
+
+
+def column_ink(image: QImage, x: int) -> int:
+    """How much of one column of pixels a symbol covers."""
+    return sum(image.pixelColor(x, y).alpha() for y in range(image.height()))
+
+
+def test_play_turns_into_pause_while_a_song_plays(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    middle = panel.play_button.iconSize().width() // 2
+
+    fake_controller.show(playing_status(is_playing=True))
+    assert icon_image(panel.play_button).pixelColor(middle, middle).alpha() == 0  # two bars
+
+    fake_controller.show(playing_status(is_playing=False))
+    assert icon_image(panel.play_button).pixelColor(middle, middle).alpha() == 255  # a triangle
+
+
+def test_a_greyed_button_gets_a_grey_symbol(
+    panel: NowPlayingPanel, fake_controller: FakePanelController
+) -> None:
+    fake_controller.show(playing_status(busy=True))
+    size = panel.next_button.iconSize()
+    x, y = size.width() // 3, size.height() // 2  # inside Next's triangle
+
+    normal = icon_image(panel.next_button).pixelColor(x, y)
+    greyed = icon_image(panel.next_button, QIcon.Mode.Disabled).pixelColor(x, y)
+
+    assert not panel.next_button.isEnabled()
+    assert normal == QColor(BUTTON_SYMBOL)
+    assert greyed == QColor(BUTTON_OFF_SYMBOL)
+    assert "QToolButton:disabled" in panel.next_button.styleSheet()
+
+
+def test_the_play_button_is_the_biggest(panel: NowPlayingPanel) -> None:
+    assert panel.play_button.width() == MAIN_BUTTON
+    assert panel.next_button.width() == panel.previous_button.width() == SMALL_BUTTON
+    assert MAIN_BUTTON > SMALL_BUTTON
+    assert f"border-radius: {MAIN_BUTTON // 2}px" in button_style(MAIN_BUTTON)  # a circle
