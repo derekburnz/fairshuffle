@@ -2,8 +2,8 @@
 
     uv run --group docs python scripts/make_demo.py
 
-The story: play a playlist, turn on True Shuffle and hear it in a fair random order, then, briefly,
-Shuffle the playlist itself. It is drawn like the screenshots (P8-5, make_screenshots.py): the
+The story: play a playlist, turn on True Shuffle and see the songs up next change to a fair random
+order, then, briefly, Shuffle the playlist itself. It is drawn like the screenshots (P8-5, make_screenshots.py): the
 playlists, songs and covers are made up, nothing signs in, calls Spotify or shows the desktop, and
 the mouse pointer is painted on. Every song starts with its place in the playlist, so the change
 from 1, 2, 3 to a random order is easy to see. The random order is dealt by FairShuffle's own
@@ -328,19 +328,21 @@ def main() -> int:
     card = picker.true_shuffle
     if card is None:
         raise SystemExit("The picker has no True Shuffle card")
-    # 2. True Shuffle: the song playing now carries on, then the fair order follows.
+    # 2. True Shuffle: Up next turns random, and follows once the song playing now ends.
     film.say("Turn on True Shuffle", "One switch, here or in the tray menu.")
     film.hold(700)
     picker._hover_play(None)  # noqa: SLF001
     film.move_to_widget(card.switch)
     film.click()
-    toggle._set(ToggleStatus(ToggleState.STARTING))  # noqa: SLF001
-    film.hold(500)
-    toggle._set(ToggleStatus(ToggleState.ON))  # noqa: SLF001
-    film.say("Turn on True Shuffle", "The song playing now carries on to its end.")
-    film.hold(1200)
-    play_out(film, panel, 0, 171)
+    # The film shows the order the moment the switch turns on (Derek, V1-22). In the app Up next
+    # follows Spotify, which gets the fair order when the song playing now ends (V1-5, V1-12).
     fair = shuffled(in_order[1:], Random(DEAL))  # noqa: S311  # a film, not a real shuffle
+    toggle._set(ToggleStatus(ToggleState.ON))  # noqa: SLF001
+    playing.show([in_order[0], *fair], 0, 0)
+    film.say("Turn on True Shuffle", "The songs up next are in a fair random order.")
+    film.hold(2600)
+    film.say("Turn on True Shuffle", "The song playing now carries on to its end first.")
+    play_out(film, panel, 0, 171)
     playing.show(fair, 0, 0)
     film.say("Every song is equally likely to be next", "The playlist itself is not changed.")
     film.hold(3200)

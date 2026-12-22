@@ -11,7 +11,7 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 ### Changed
 
 - The README is much shorter: a download button, connecting to Spotify and the two ways to shuffle. The full instructions moved to [How to use FairShuffle](docs/how-to-use.md) and the developer part to [Developing FairShuffle](docs/development.md) (#241).
-- The demo video now shows True Shuffle first, with Shuffle a playlist at the end (#241).
+- The demo video now shows True Shuffle first, with the songs up next turning random as it goes on, and Shuffle a playlist at the end (#241).
 
 ## [1.3.0] - 2026-12-22
 
