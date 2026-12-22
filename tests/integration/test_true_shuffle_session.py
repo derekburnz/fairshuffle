@@ -115,6 +115,7 @@ def through_the_queue(
         seen = true_shuffle.look(player.playback_state(client), session)
         assert seen.seen is true_shuffle.Seen.SONG_CHANGED
         session = true_shuffle.adopt(session, seen.song)
+        session = true_shuffle.top_up(client, session, check_queue=True)
     app.progress_ms = 42_000
     return session
 
@@ -209,7 +210,7 @@ def play_next(
     app.press_next()
     seen = true_shuffle.look(player.playback_state(client), session)
     assert seen.seen is true_shuffle.Seen.SONG_CHANGED
-    check = bool(session.queued) and seen.song != session.queued[0]
+    check = bool(session.queued)
     session = true_shuffle.adopt(session, seen.song)
     return true_shuffle.top_up(client, session, check_queue=check)
 
@@ -348,6 +349,40 @@ def test_picking_a_song_that_waits_later_in_the_queue_keeps_the_ones_before_it(
 
     assert session.queued == tuple(queued_now())  # all still in Spotify's queue, still ours
     assert app.queue == queued_now()  # nothing queued twice
+
+
+def test_picking_the_next_queued_song_in_the_playlist_keeps_it_queued(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    picked = queued_now()[0]
+    app.position = SONGS.index(picked)  # restarted on the very song queued next (#249)
+
+    seen = true_shuffle.look(player.playback_state(client), session)
+    session = true_shuffle.adopt(session, seen.song)
+    session = true_shuffle.top_up(client, session, check_queue=True)
+
+    assert session.queued == tuple(queued_now())  # Spotify still holds its queued copy
+    assert app.queue == queued_now()  # and nothing went in twice
+
+
+def test_without_spotifys_queue_the_song_on_counts_as_heard_through_it(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = start(client)
+    app.press_next()
+    app.press_next()  # two queued songs, the first never seen
+
+    def unreadable(_client: SpotifyClient) -> player.Queue:
+        raise RateLimited("Spotify is busy.", 5, False)
+
+    monkeypatch.setattr(player, "queue", unreadable)
+    seen = true_shuffle.look(player.playback_state(client), session)
+    session = true_shuffle.adopt(session, seen.song)
+    session = true_shuffle.top_up(client, session, check_queue=True)
+
+    assert session.queued == tuple(app.queue)
+    assert app.queue == expected_order()[2 : AHEAD + 2]
 
 
 def test_a_refused_queue_hands_everything_over_later(

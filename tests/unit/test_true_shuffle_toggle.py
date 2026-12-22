@@ -98,9 +98,15 @@ class FakeSessions:
         check_queue: bool = False,
         still_wanted: Any = None,
     ) -> true_shuffle.Session:
-        """Spotify takes every song offered: the queue fills up to QUEUE_AHEAD."""
+        """Spotify's queue shows the song on came through it, and Spotify takes every song
+        offered: the queue fills up to QUEUE_AHEAD."""
         self.topped_up.append((waiting, check_queue))
         self.top_up_wanted.append(still_wanted)
+        if check_queue and waiting.waiting_on in waiting.queued:
+            heard = waiting.queued.index(waiting.waiting_on) + 1
+            waiting = replace(waiting, queued=waiting.queued[heard:])
+        if waiting.queue_stopped:
+            return waiting
         room = true_shuffle.QUEUE_AHEAD - len(waiting.queued)
         added = waiting.order[:room]
         return replace(waiting, order=waiting.order[len(added) :], queued=waiting.queued + added)
@@ -494,7 +500,7 @@ def test_each_queued_song_that_comes_on_is_topped_up_with_no_hand_over(
     assert toggle.session is not None
     assert toggle.session.waiting_on == FAIR[0]
     assert toggle.session.queued == FAIR[1:11]  # back up to 10
-    assert [check for _, check in sessions.topped_up] == [False]
+    assert [check for _, check in sessions.topped_up] == [True]  # read Spotify's queue first
     assert not toggle.hand_over_timer.isActive()
     assert sessions.handed == []
 
