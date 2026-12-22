@@ -4,6 +4,10 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-22
+
+A Play button on every playlist, light and dark mode, and an update that announces itself when you open FairShuffle.
+
 ### Added
 
 - A round **Play** button on every playlist in the picker plays it in Spotify, so you no longer have to open Spotify and press play there. If Spotify isn't running, FairShuffle starts it in the background with its window off the taskbar. With True Shuffle on, a fair random order plays from the very first song; with it off, the playlist plays from track 1 with Spotify's shuffle off. Enter in the list does the same for the selected playlist. Needs Spotify Premium (V1-19).
@@ -176,7 +180,8 @@ Creation (M1).
 - Rotating logs with tokens, codes, secrets and the home folder masked (#8).
 - CI on Windows (lint, type check, tests) and a secret scan on every pull request (#4).
 
-[Unreleased]: https://github.com/derekburnz/fairshuffle/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/derekburnz/fairshuffle/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.3.0
 [1.2.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.2.0
 [1.1.0]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.1.0
 [1.0.1]: https://github.com/derekburnz/fairshuffle/releases/tag/v1.0.1
