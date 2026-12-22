@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from dataclasses import replace
 from random import Random
 from typing import Any
 
@@ -27,7 +28,9 @@ from fairshuffle.spotify.client import SpotifyClient, new_session
 from fairshuffle.spotify.errors import (
     DeviceRestricted,
     NoActiveDevice,
+    PlayerRefused,
     PremiumRequired,
+    RateLimited,
     SpotifyError,
 )
 
@@ -100,9 +103,26 @@ def hand_over(
     return true_shuffle.hand_over(client, session, **options)
 
 
+def through_the_queue(
+    client: SpotifyClient, app: FakePlayer, session: true_shuffle.Session
+) -> true_shuffle.Session:
+    """Spotify refuses to queue any more (as if the next top up was refused), then the song on
+    ends and Spotify plays the queued songs, each seen by look() and adopted, as the toggle
+    does. Leaves the last queued song playing, the one the hand over (V1-5) waits for."""
+    session = replace(session, queue_stopped=True)
+    for _ in session.queued:
+        app.press_next()
+        seen = true_shuffle.look(player.playback_state(client), session)
+        assert seen.seen is true_shuffle.Seen.SONG_CHANGED
+        session = true_shuffle.adopt(session, seen.song)
+    app.progress_ms = 42_000
+    return session
+
+
 def started_and_handed_over(client: SpotifyClient, app: FakePlayer) -> true_shuffle.Session:
-    """Tick True Shuffle, then the song on plays out and our order takes over."""
-    session = start(client)
+    """Tick True Shuffle, Spotify refuses to queue more, then the song on and the queued songs
+    play out and the rest of our order takes over as a song list."""
+    session = through_the_queue(client, app, start(client))
     near_the_end(app)
     handed = hand_over(client, session)
     assert isinstance(handed, true_shuffle.Session)
@@ -110,8 +130,21 @@ def started_and_handed_over(client: SpotifyClient, app: FakePlayer) -> true_shuf
 
 
 def expected_order() -> list[str]:
+    """Every song after the one on, in the fair order."""
     rest = [song for song in SONGS if song != NOW]
     return shuffled(rest, rng())
+
+
+AHEAD = true_shuffle.QUEUE_AHEAD
+
+
+def queued_now() -> list[str]:
+    return expected_order()[:AHEAD]
+
+
+def handed() -> list[str]:
+    """The songs handed over when Spotify refuses to queue more after the first AHEAD."""
+    return expected_order()[AHEAD:]
 
 
 def plays(app: FakePlayer) -> list[Any]:
@@ -131,11 +164,210 @@ def test_ticking_it_leaves_the_song_on_playing_untouched(
     assert app.context_uri == SOURCE
     assert app.is_playing
     assert plays(app) == []  # no play, so nothing restarts the song
-    assert [call.path.rsplit("/", 1)[-1] for call in app.commands()] == ["shuffle"]
-    assert app.shuffle is False  # a song that comes on before the hand over is the next one
-    assert session.order == tuple(expected_order())  # the rest, in a fair order
+    assert [call.path.rsplit("/", 1)[-1] for call in app.commands()] == ["shuffle"] + [
+        "queue"
+    ] * AHEAD
+    assert app.shuffle is False
+    assert app.queue == queued_now()  # Up next follows the fair order at once (V1-23)
+    assert session.queued == tuple(queued_now())
+    assert session.order == tuple(expected_order()[AHEAD:])  # queued later, one by one
     assert session.waiting_on == NOW
     assert not session.handed_over
+
+
+def test_next_plays_the_fair_order_straight_away(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    start(client)
+
+    app.press_next()  # the user skips the song on
+
+    assert app.current == expected_order()[0]
+    assert app.context_uri == SOURCE  # a queued song plays inside the playlist, untouched
+
+
+def test_a_short_playlist_is_queued_whole(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    songs = SONGS[:4]
+    spotify.add_playlist("fakeplaylist1", list[str | None](songs))
+    listening(app, songs, songs[0])
+
+    session = start(client)
+
+    assert len(session.queued) == 3 and session.order == ()
+    assert not session.hands_over and not session.wants_more
+
+
+# Keeping the queue topped up (V1-23)
+
+
+def play_next(
+    client: SpotifyClient, app: FakePlayer, session: true_shuffle.Session
+) -> true_shuffle.Session:
+    """The song on ends, the next one comes on, and the toggle adopts it and tops up."""
+    app.press_next()
+    seen = true_shuffle.look(player.playback_state(client), session)
+    assert seen.seen is true_shuffle.Seen.SONG_CHANGED
+    check = bool(session.queued) and seen.song != session.queued[0]
+    session = true_shuffle.adopt(session, seen.song)
+    return true_shuffle.top_up(client, session, check_queue=check)
+
+
+def test_each_song_that_comes_on_is_replaced_in_the_queue(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = play_next(client, app, start(client))
+
+    assert app.current == expected_order()[0]
+    assert app.queue == expected_order()[1 : AHEAD + 1]  # still AHEAD fair songs up next
+    assert session.queued == tuple(app.queue)
+    assert session.order == tuple(expected_order()[AHEAD + 1 :])
+
+
+def test_every_song_heard_follows_the_fair_order_to_the_end(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    heard: list[str] = []
+    while not session.played_out:
+        session = play_next(client, app, session)
+        heard.append(str(app.current))
+
+    assert heard == expected_order()  # every song after the one on, once, in the fair order
+    assert plays(app) == []  # nothing was ever played over a song: no blip
+    assert app.context_uri == SOURCE
+    assert not session.handed_over
+
+
+def test_a_full_queue_is_left_alone(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    before = len(app.commands())
+
+    assert true_shuffle.top_up(client, session) == session
+    assert len(app.commands()) == before
+
+
+def test_a_429_only_pauses_the_queueing(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = player.add_to_queue
+    busy = [True]
+
+    def add_to_queue(client: SpotifyClient, uri: str, device: str | None = None) -> None:
+        if busy[0] and len(app.queue) == 4:
+            raise RateLimited("Spotify is busy.", 5, False)
+        real(client, uri, device)
+
+    monkeypatch.setattr(player, "add_to_queue", add_to_queue)
+
+    session = start(client)
+    assert len(session.queued) == 4 and not session.queue_stopped
+    assert session.wants_more
+
+    busy[0] = False
+    session = true_shuffle.top_up(client, session)
+
+    assert app.queue == queued_now() and session.queued == tuple(queued_now())
+
+
+def test_a_queue_cleared_in_spotify_is_filled_again(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    app.queue.clear()  # the user pressed Clear queue in Spotify
+
+    session = play_next(client, app, session)  # the playlist's own next song comes on
+
+    assert app.current == SONGS[SONGS.index(NOW) + 1]
+    assert app.queue == expected_order()[AHEAD : 2 * AHEAD]  # the order carries on
+    assert session.queued == tuple(app.queue)
+
+
+def test_once_unwanted_no_more_songs_are_queued(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    answers = iter([True] * 4)  # shuffle off, three songs in, then the user unticks
+
+    session = start(client, still_wanted=lambda: next(answers, False))
+
+    assert app.queue == queued_now()[:3]
+    assert session.queued == tuple(queued_now()[:3])
+
+
+def test_unticked_before_the_deal_sends_nothing(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    start(client, still_wanted=lambda: False)
+
+    assert app.commands() == []  # no shuffle off, no queue: Spotify plays on as it was
+    assert app.shuffle is True
+
+
+def test_a_full_queue_listing_is_never_taken_as_cleared(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    mine = [f"spotify:track:fakemine{number}" for number in range(25)]
+    app.queue[:0] = mine  # the user's own songs ahead of ours fill Spotify's listing
+
+    session = play_next(client, app, session)  # one of theirs comes on
+
+    assert session.queued == tuple(queued_now())  # ours are still there, not queued twice
+    assert app.queue == mine[1:] + queued_now()
+
+
+def test_a_song_picked_with_songs_still_queued_keeps_the_queue(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    picked = expected_order()[AHEAD + 5]
+    app.position = SONGS.index(picked)  # the user picks a song; Spotify keeps its queue
+
+    seen = true_shuffle.look(player.playback_state(client), session)
+    session = true_shuffle.adopt(session, seen.song)
+    session = true_shuffle.top_up(client, session, check_queue=True)
+
+    assert app.queue == queued_now()  # still there, so nothing was queued twice
+    assert session.queued == tuple(queued_now())
+    assert picked not in session.order
+
+
+def test_picking_a_song_that_waits_later_in_the_queue_keeps_the_ones_before_it(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    picked = queued_now()[4]
+    app.position = SONGS.index(picked)  # picked in the playlist, not reached through the queue
+
+    seen = true_shuffle.look(player.playback_state(client), session)
+    session = true_shuffle.adopt(session, seen.song)
+    session = true_shuffle.top_up(client, session, check_queue=True)
+
+    assert session.queued == tuple(queued_now())  # all still in Spotify's queue, still ours
+    assert app.queue == queued_now()  # nothing queued twice
+
+
+def test_a_refused_queue_hands_everything_over_later(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    taken: list[str] = []
+
+    def add_to_queue(_client: object, uri: str, _device: object = None) -> None:
+        if len(taken) == 3:
+            raise PlayerRefused("Spotify refused that playback command.")
+        taken.append(uri)
+
+    monkeypatch.setattr(player, "add_to_queue", add_to_queue)
+
+    session = start(client)
+
+    assert session.queued == tuple(expected_order()[:3])
+    assert session.order == tuple(expected_order()[3:])
+    assert session.queue_stopped and session.hands_over
+    assert true_shuffle.top_up(client, session) == session  # no more tries after a refusal
 
 
 def test_ticked_with_spotifys_shuffle_already_off_it_sends_nothing(
@@ -145,7 +377,7 @@ def test_ticked_with_spotifys_shuffle_already_off_it_sends_nothing(
 
     start(client)
 
-    assert app.commands() == []
+    assert {call.path.rsplit("/", 1)[-1] for call in app.commands()} == {"queue"}
 
 
 def test_when_the_song_ends_our_order_takes_over_from_its_first_song(
@@ -155,18 +387,31 @@ def test_when_the_song_ends_our_order_takes_over_from_its_first_song(
 
     assert app.shuffle is False
     assert app.context_uri is None
-    assert app.order == expected_order()  # not the playlist order, not Spotify's shuffle
-    assert app.current == expected_order()[0]
+    assert app.order == handed()  # not the playlist order, not Spotify's shuffle
+    assert app.current == handed()[0]
     assert app.progress_ms == 0
     assert session.handed_over and session.confirmed
     [play] = plays(app)
-    assert play.body == {"uris": expected_order()}  # from the top: no position_ms to ignore
+    assert play.body == {"uris": handed()}  # from the top: no position_ms to ignore
+
+
+def test_the_hand_over_waits_for_the_last_queued_song(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    near_the_end(app)
+
+    seen = hand_over(client, session)
+
+    assert isinstance(seen, true_shuffle.Look)
+    assert seen.seen is true_shuffle.Seen.PLAYING_OUT and seen.ms_left is None
+    assert plays(app) == []
 
 
 def test_the_hand_over_waits_until_just_before_the_song_ends(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:
-    session = start(client)
+    session = through_the_queue(client, app, start(client))
     near_the_end(app, 3_000)
     waits: list[float] = []
 
@@ -182,7 +427,7 @@ def test_the_hand_over_waits_until_just_before_the_song_ends(
 def test_the_time_the_read_took_comes_off_the_wait(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:
-    session = start(client)
+    session = through_the_queue(client, app, start(client))
     near_the_end(app, 3_000)
     times = iter([10.0, 10.5])
     waits: list[float] = []
@@ -200,7 +445,7 @@ def test_the_time_the_read_took_comes_off_the_wait(
 def test_too_early_or_paused_it_waits_and_changes_nothing(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer, left_ms: int, playing: bool
 ) -> None:
-    session = start(client)
+    session = through_the_queue(client, app, start(client))
     near_the_end(app, left_ms)
     app.is_playing = playing
     before = len(app.commands())
@@ -211,13 +456,13 @@ def test_too_early_or_paused_it_waits_and_changes_nothing(
     assert seen.seen is true_shuffle.Seen.PLAYING_OUT
     assert seen.ms_left == (left_ms if playing else None)
     assert len(app.commands()) == before
-    assert app.current == NOW
+    assert app.current == session.waiting_on
 
 
 def test_unticked_while_it_waits_for_the_end_nothing_is_played(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:
-    session = start(client)
+    session = through_the_queue(client, app, start(client))
     near_the_end(app)
 
     seen = hand_over(client, session, still_wanted=lambda: False)
@@ -229,7 +474,7 @@ def test_unticked_while_it_waits_for_the_end_nothing_is_played(
 def test_unticked_after_the_play_nothing_more_is_sent(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:
-    session = start(client)
+    session = through_the_queue(client, app, start(client))
     app.shuffle = True
     app.deferred_shuffle = True  # the first play starts on Spotify's pick, so it would go again
     near_the_end(app)
@@ -243,7 +488,7 @@ def test_unticked_after_the_play_nothing_more_is_sent(
 def test_unticked_before_the_wait_nothing_is_sent(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:
-    session = start(client)
+    session = through_the_queue(client, app, start(client))
     app.shuffle = True  # would need turning off again
     near_the_end(app)
     before = len(app.commands())
@@ -253,34 +498,49 @@ def test_unticked_before_the_wait_nothing_is_sent(
     assert len(app.commands()) == before
 
 
-def test_a_song_that_comes_on_first_plays_out_instead(
+def test_a_song_picked_in_the_playlist_plays_out_instead(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:
-    session = start(client)
-    app.press_next()  # the user skips before the song on ends
+    session = through_the_queue(client, app, start(client))
+    picked = handed()[5]
+    app.from_queue, app.position = None, SONGS.index(picked)  # the user picks a song
     app.progress_ms = 5_000
-    moved_on = app.current
-    assert moved_on is not None
 
     seen = hand_over(client, session)
 
     assert isinstance(seen, true_shuffle.Look)
     assert seen.seen is true_shuffle.Seen.SONG_CHANGED
-    assert seen.song == moved_on
+    assert seen.song == picked
     assert plays(app) == []  # the new song isn't cut either
     session = true_shuffle.adopt(session, seen.song)
-    assert session.waiting_on == moved_on
-    assert moved_on not in session.order
-    assert len(session.order) == len(SONGS) - 2
+    assert session.waiting_on == picked
+    assert picked not in session.order
+    assert len(session.order) == len(SONGS) - 2 - AHEAD
 
     near_the_end(app)
-    handed = hand_over(client, session)
+    handed_over = hand_over(client, session)
 
-    assert isinstance(handed, true_shuffle.Session) and handed.handed_over
+    assert isinstance(handed_over, true_shuffle.Session) and handed_over.handed_over
     assert app.order == list(session.order)
 
 
-def test_adopting_the_last_song_left_means_nothing_to_hand_over() -> None:
+def test_queued_songs_skipped_unseen_are_done_with(
+    client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
+) -> None:
+    session = start(client)
+    app.press_next()
+    app.press_next()  # two Nexts between looks: the first queued song was never seen
+
+    seen = true_shuffle.look(player.playback_state(client), session)
+    session = true_shuffle.adopt(session, seen.song)
+    session = true_shuffle.top_up(client, session, check_queue=True)
+
+    assert session.waiting_on == queued_now()[1]
+    assert session.queued == tuple(app.queue)  # the skipped one is forgotten, the queue refilled
+    assert app.queue == expected_order()[2 : AHEAD + 2]
+
+
+def test_once_the_last_song_has_come_on_the_round_is_played_out() -> None:
     waiting = true_shuffle.Session(
         source_id="fakeplaylist1",
         order=("spotify:track:fakesong2",),
@@ -294,7 +554,8 @@ def test_adopting_the_last_song_left_means_nothing_to_hand_over() -> None:
 
     adopted = true_shuffle.adopt(waiting, "spotify:track:fakesong2")
 
-    assert adopted.handed_over and adopted.order == ()
+    assert adopted.order == () and adopted.played_out
+    assert not adopted.handed_over and not adopted.hands_over
 
 
 def test_a_one_song_playlist_simply_plays_on(
@@ -320,6 +581,7 @@ def test_it_sorts_what_spotify_plays(
         true_shuffle.Seen.PLAYING_OUT
     )
 
+    session = through_the_queue(client, app, session)
     near_the_end(app)
     handed = hand_over(client, session)
     assert isinstance(handed, true_shuffle.Session)
@@ -391,9 +653,9 @@ def test_a_long_playlist_plays_a_fair_sample_of_max_songs(
 
     session = started_and_handed_over(client, app)
 
-    assert session.order == tuple(expected_order()[:50])
+    assert session.order == tuple(expected_order()[AHEAD:50])  # the first 10 were queued
     assert NOW not in session.order
-    assert len(set(session.order)) == 50
+    assert len(set(session.order)) == 50 - AHEAD
     assert session.left_for_later == 199  # 250, less the song that played out, less 50
     assert app.order == list(session.order)
 
@@ -419,14 +681,14 @@ def test_spotify_answering_commands_with_a_non_json_reply_still_works(
     session = started_and_handed_over(client, app)
 
     assert session.confirmed
-    assert app.order == expected_order()
+    assert app.order == handed()
     assert true_shuffle.stop(client, session, sleep=lambda _: None)
 
 
 def test_shuffle_off_that_lands_after_the_play_is_sent_again(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:
-    session = start(client)
+    session = through_the_queue(client, app, start(client))
     app.shuffle = True  # the user turned Spotify's shuffle back on meanwhile
     app.deferred_shuffle = True  # "The order of execution is not guaranteed"
     near_the_end(app)
@@ -442,7 +704,7 @@ def test_shuffle_off_that_lands_after_the_play_is_sent_again(
 def test_a_read_that_lags_the_play_is_given_a_moment_first(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer
 ) -> None:
-    session = start(client)
+    session = through_the_queue(client, app, start(client))
     near_the_end(app)
     order: list[str] = []
 
@@ -471,7 +733,7 @@ def test_local_files_and_missing_songs_are_left_out_and_counted(
     session = start(client)
 
     assert session.skipped == 2
-    assert sorted(session.order) == sorted([SONGS[0], SONGS[2]])
+    assert sorted(session.queued + session.order) == sorted([SONGS[0], SONGS[2]])
 
 
 def test_a_song_listed_twice_still_comes_round_again(
@@ -483,7 +745,7 @@ def test_a_song_listed_twice_still_comes_round_again(
 
     session = start(client)
 
-    assert sorted(session.order) == sorted([SONGS[0], SONGS[1]])
+    assert sorted(session.queued + session.order) == sorted([SONGS[0], SONGS[1]])
 
 
 # When there is nothing to deal, or Spotify refuses
@@ -576,7 +838,7 @@ def test_a_free_account_is_told_before_playback_changes(
 def test_a_failed_hand_over_puts_spotifys_shuffle_back(
     client: SpotifyClient, spotify: FakeSpotify, app: FakePlayer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    session = start(client)
+    session = through_the_queue(client, app, start(client))
     near_the_end(app)
 
     def refused(*_args: object, **_kwargs: object) -> None:

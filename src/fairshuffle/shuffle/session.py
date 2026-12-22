@@ -11,12 +11,17 @@ Spotify app forwards along it on its own.
 
 The song on now is never cut (V1-5, Derek's pick on 2026-12-20). Spotify starts a song list at
 0 s whatever position_ms says (live test run 5, #160), so handing the list over mid song made
-the song jump back to the start and then forward again. Instead start() only deals the order
-and turns Spotify's shuffle off, which the song playing doesn't notice; the song plays out in
-its playlist, and hand_over() sends the list just before it ends (ui/true_shuffle.py times it).
-If the song changes first (the user pressed Next, or the hand over came a moment late), the new
-song plays out instead: adopt(). Like a make-before-break cutover, the old path carries traffic
-until the new one takes over at a clean boundary.
+the song jump back to the start and then forward again. Instead start() deals the order, turns
+Spotify's shuffle off and puts the first QUEUE_AHEAD songs of it in the user's queue, none of
+which the song playing notices: Spotify's Up next and its Next button follow the fair order at
+once (V1-23, Derek's ask on 2026-12-22). As each queued song comes on, top_up() adds the next
+song of the order, so the queue always holds the next few fair songs and every song heard is
+fair. Spotify adds one song per request and can't take songs out of the queue again, so only a
+few are queued at a time. If another song comes on (the user picked one), it plays out: adopt().
+If Spotify refuses to queue a song, the rest of the order goes over as a song list when the last
+queued song ends: hand_over() (V1-5), timed by ui/true_shuffle.py. Once the whole order has
+played, the playlist gets a fresh round. The networking picture: like a make-before-break
+cutover, traffic keeps flowing on the old path while the new one is put in place ahead of it.
 
 The picker's Play button (V1-19) is a fresh start with no song to protect, so there the fair
 order begins with the first song: deal_fresh() deals the whole playlist and play_fresh() plays
@@ -55,7 +60,13 @@ from fairshuffle.shuffle.engine import shuffled
 from fairshuffle.shuffle.planner import writable_uris
 from fairshuffle.spotify import player
 from fairshuffle.spotify.client import SpotifyClient
-from fairshuffle.spotify.errors import NoActiveDevice, NotOwner, PlayerRefused, SpotifyError
+from fairshuffle.spotify.errors import (
+    NoActiveDevice,
+    NotOwner,
+    PlayerRefused,
+    RateLimited,
+    SpotifyError,
+)
 from fairshuffle.spotify.playlists import read_playlist_items
 
 # Spotify doesn't document a limit. The live test on "Shuffle Test" (#117, run 4, 2026-12-18)
@@ -68,6 +79,10 @@ CHECK_WAITS = (0.5, 1.0, 2.0)  # seconds waited around those reads (the last one
 PLAY_LEAD_MS = 300
 # hand_over() plays only when the song has at most this long left; otherwise it is too early.
 HAND_OVER_WINDOW_MS = 6_000
+# Songs of the fair order kept waiting in Spotify's queue (V1-23): queued at once when True
+# Shuffle deals, then topped back up as each one comes on. One request each, and Spotify can't
+# take them out again, so they stay queued if the user unticks or switches playlist: only a few.
+QUEUE_AHEAD = 10
 
 log = logging.getLogger(__name__)
 
@@ -100,23 +115,47 @@ class Session:
     """A true shuffle for one playlist. Until handed_over it waits for the song on to end."""
 
     source_id: str = field(repr=False)  # the playlist that was playing when it started
-    order: tuple[str, ...] = field(repr=False)  # the songs to hand to Spotify, in play order
+    order: tuple[str, ...] = field(repr=False)  # the songs of the order not queued yet
     original: tuple[str | None, ...] = field(repr=False)  # the source playlist's items, in order
     skipped: int  # local files and unavailable songs left out of the order
     left_for_later: int  # playable songs past MAX_SONGS, not in this round
     shuffle_was_on: bool  # Spotify's own shuffle before True Shuffle, put back by stop()
     device_id: str | None = field(repr=False)
     waiting_on: str | None = field(default=None, repr=False)  # the song playing out first
-    handed_over: bool = False  # Spotify plays our order now
+    queued: tuple[str, ...] = field(default=(), repr=False)  # in Spotify's queue, not yet heard
+    queue_stopped: bool = False  # Spotify refused a song for its queue: the rest is handed over
+    handed_over: bool = False  # Spotify plays our order now, as a song list
     confirmed: bool = False  # Spotify reported our order playing right after the hand over
+
+    @property
+    def hands_over(self) -> bool:
+        """Whether the songs not queued go over as a song list once the queued ones have played:
+        only after Spotify refused to queue one (V1-5's hand over, kept as the fallback)."""
+        return self.queue_stopped and bool(self.order) and not self.handed_over
+
+    @property
+    def wants_more(self) -> bool:
+        """Whether Spotify's queue has room for more of the order."""
+        return (
+            not self.handed_over
+            and not self.queue_stopped
+            and bool(self.order)
+            and len(self.queued) < QUEUE_AHEAD
+        )
+
+    @property
+    def played_out(self) -> bool:
+        """Every song of the order has been queued and has come on: once the last one ends, the
+        round is over."""
+        return not self.handed_over and not self.order and not self.queued
 
 
 class Seen(Enum):
     """What Spotify plays, as far as True Shuffle cares (look())."""
 
     OURS = auto()  # our order is playing
-    PLAYING_OUT = auto()  # the song before the hand over is still on
-    SONG_CHANGED = auto()  # before the hand over, another song of the playlist came on
+    PLAYING_OUT = auto()  # the song we last saw is still on, before any hand over
+    SONG_CHANGED = auto()  # before any hand over, another song of the playlist came on
     NEW_PLAYLIST = auto()  # a playlist is playing that isn't (or no longer is) ours
     OTHER = auto()  # nothing, or something that isn't a playlist: nothing to do
 
@@ -133,16 +172,19 @@ def start(
     client: SpotifyClient,
     rng: Random | None = None,
     previous: Session | None = None,
+    still_wanted: Callable[[], bool] = lambda: True,
 ) -> Session:
-    """Deal a fair order for the playlist playing now, ready to take over when the song on ends.
+    """Deal a fair order for the playlist playing now and queue its first songs (top_up()).
 
     The song on now keeps playing, untouched: it is left out of the order, Spotify's shuffle is
-    turned off (so a song that comes on before the hand over is the playlist's own next one),
-    and nothing else changes until hand_over(). previous is the session this one follows when
-    the user starts another playlist while True Shuffle is on: Spotify's shuffle setting from
+    turned off (so a song from outside our queue is the playlist's own next one) and the first
+    QUEUE_AHEAD songs of the order go in Spotify's queue. previous is the session this one follows
+    when the user starts another playlist while True Shuffle is on: Spotify's shuffle setting from
     before True Shuffle carries over, so unticking still puts it back. Raises NoActiveDevice,
     DeviceRestricted, PremiumRequired, NothingToPlay or another SpotifyError, all before any
-    command, so a failure leaves playback as it was.
+    command, so a failure leaves playback as it was. A refused queue add doesn't fail the start:
+    the session then hands over (hands_over). still_wanted is asked before each command, so
+    nothing is sent once the user has turned True Shuffle off meanwhile.
     """
     device = player.controllable_device(client)  # first, so a closed app costs nothing
     state = player.playback_state(client)
@@ -169,11 +211,13 @@ def start(
     )
     if not order:  # the song on is the playlist's only song: it simply plays on
         return replace(session, handed_over=True, confirmed=True)
-    if shuffle_on:
+    if shuffle_on and still_wanted():
         player.set_shuffle(client, False, device.id)
+    session = top_up(client, session, still_wanted=still_wanted)
     log.info(
-        "True shuffle dealt: %d songs after the one on, %d left out, %d for later",
+        "True shuffle dealt: %d songs after the one on (%d queued now), %d left out, %d for later",
         len(order),
+        len(session.queued),
         session.skipped,
         session.left_for_later,
     )
@@ -243,6 +287,76 @@ def shuffle_off(
         player.set_shuffle(client, False, device_id)
 
 
+def top_up(
+    client: SpotifyClient,
+    session: Session,
+    check_queue: bool = False,
+    still_wanted: Callable[[], bool] = lambda: True,
+) -> Session:
+    """Fill Spotify's queue back up to QUEUE_AHEAD songs of the order, in order (V1-23).
+
+    check_queue first reads Spotify's queue, and the songs we think are queued but it no longer
+    holds (skipped, or the user pressed Clear queue in Spotify) are forgotten, so the queue is
+    filled again from the order. A failed read changes nothing. A refusal stops the queueing for
+    good and the rest is handed over after the last queued song (hands_over); a 429 only stops
+    it for now, so the next look tries again. still_wanted is asked before each song: once the
+    user has turned True Shuffle off, or played something else from the picker, nothing more goes
+    in the queue, since Spotify can't take it out again.
+    """
+    queued = list(session.queued)
+    if check_queue and queued:
+        queued = list(_still_queued(client, session))
+        if len(queued) < len(session.queued):
+            log.info(
+                "Spotify's queue no longer holds %d of the songs queued",
+                len(session.queued) - len(queued),
+            )
+    session = replace(session, queued=tuple(queued))
+    if not session.wants_more:
+        return session
+    added: list[str] = []
+    stopped = False
+    for song in session.order[: QUEUE_AHEAD - len(queued)]:
+        if not still_wanted():
+            break
+        try:
+            player.add_to_queue(client, song, session.device_id)
+        except RateLimited:
+            log.info("Spotify asked FairShuffle to slow down; %d queued for now", len(added))
+            break
+        except SpotifyError as error:
+            log.warning(
+                "Spotify didn't take a song for its queue (%s); %d queued",
+                type(error).__name__,
+                len(added),
+            )
+            stopped = True
+            break
+        added.append(song)
+    return replace(
+        session,
+        order=session.order[len(added) :],
+        queued=(*queued, *added),
+        queue_stopped=stopped,
+    )
+
+
+def _still_queued(client: SpotifyClient, session: Session) -> tuple[str, ...]:
+    """The songs of session.queued that Spotify's queue still lists (it lists what plays next,
+    queue first, about 20 songs). When it lists none of them, they are gone only if the list
+    starts with the playlist's own next song: a list that starts with other songs may be songs
+    the user queued ahead of ours, so nothing is queued twice. Unchanged when it can't be read."""
+    try:
+        listed = player.queue(client)
+    except SpotifyError:
+        return session.queued
+    uris = [song.uri for song in listed.upcoming]
+    kept = tuple(song for song in session.queued if song in uris)
+    if kept or not uris or uris[0] in session.original:
+        return kept
+    return session.queued
+
+
 def look(state: player.PlaybackState | None, session: Session | None) -> Look:
     """What True Shuffle should do about what Spotify plays now."""
     playlist_id = _playlist_id(state)
@@ -251,22 +365,32 @@ def look(state: player.PlaybackState | None, session: Session | None) -> Look:
             return Look(Seen.OURS)
         if not session.handed_over and playlist_id == session.source_id:
             song = _song(state)
-            seen = Seen.PLAYING_OUT if song == session.waiting_on else Seen.SONG_CHANGED
-            return Look(seen, song=song, ms_left=_ms_left(state))
+            if song == session.waiting_on:
+                # Only a hand over needs the time left, and only once nothing is queued.
+                hand_over_next = session.hands_over and not session.queued
+                ms_left = _ms_left(state) if hand_over_next else None
+                return Look(Seen.PLAYING_OUT, song=song, ms_left=ms_left)
+            return Look(Seen.SONG_CHANGED, song=song, ms_left=_ms_left(state))
     if playlist_id is not None:
         return Look(Seen.NEW_PLAYLIST, playlist_id=playlist_id)
     return Look(Seen.OTHER)
 
 
 def adopt(session: Session, song: str | None) -> Session:
-    """Before the hand over, another song of the playlist came on: it plays out instead, and is
-    taken out of the order (one copy) so it doesn't come round again this time."""
-    order = list(session.order)
-    if song in order:
+    """Another song came on, and it plays out now. The first queued song coming on is Spotify
+    working through the queue, so it is done. For a later queued song, only Spotify's queue can
+    say whether it and the ones before it were skipped through (Next pressed twice between
+    looks) or are all still queued (the user picked that song in the playlist), so they stay
+    until top_up(check_queue=True) reads it. Any other song (the user picked it) is taken out of
+    the order, one copy, so it doesn't come round again this time."""
+    queued, order = list(session.queued), list(session.order)
+    if queued and song == queued[0]:
+        queued.pop(0)
+    elif song in queued:
+        pass  # sorted out by the next top up, which reads Spotify's queue
+    elif song in order:
         order.remove(song)
-    if not order:
-        return replace(session, order=(), waiting_on=song, handed_over=True, confirmed=True)
-    return replace(session, order=tuple(order), waiting_on=song)
+    return replace(session, order=tuple(order), queued=tuple(queued), waiting_on=song)
 
 
 def hand_over(
@@ -452,6 +576,8 @@ def _play_and_confirm(
         # and so started on Spotify's pick of song: send what is missing, from the top.
         if state is not None and state.shuffle:
             player.set_shuffle(client, False, device_id)
+            if not still_wanted():
+                break
         player.play(client, uris=songs, device_id=device_id)
     log.warning("Spotify didn't confirm the true shuffle order in time")
     return False

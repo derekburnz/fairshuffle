@@ -8,11 +8,15 @@ playlist context reads the fake playlist's songs. It serves:
 - GET /me/player: 204 when no device is active, else the state with the device, shuffle_state,
   repeat_state, context, item and progress_ms;
 - GET /me/player/devices: every device;
-- GET /me/player/queue: the song on now and the next QUEUE_LENGTH songs of the order (Spotify
-  lists about 20 in practice; the docs give no number), or an empty queue with no device;
+- GET /me/player/queue: the song on now and the next QUEUE_LENGTH songs, the user's queue first
+  and then the order (Spotify lists about 20 in practice; the docs give no number), or an empty
+  queue with no device;
 - PUT /me/player/shuffle?state=true|false, PUT /me/player/play (context_uri with
   offset.position, or uris, or no body to resume), PUT /me/player/pause, PUT /me/player/seek,
-  POST /me/player/next and POST /me/player/previous: 204.
+  POST /me/player/queue?uri=..., POST /me/player/next and POST /me/player/previous: 204;
+
+Like Spotify, songs in the user's queue play before the rest of the context (or song list), the
+context stays the same while they play, and a play keeps the queue.
 
 Where the docs are silent, the fake copies what the API is known to send and says so: a command
 with no active device answers 404 NO_ACTIVE_DEVICE, a free account 403 PREMIUM_REQUIRED, a
@@ -87,6 +91,8 @@ class FakePlayer:
     context_uri: str | None = None
     order: list[str] = field(default_factory=list)  # what plays, in the order it plays
     position: int = 0
+    queue: list[str] = field(default_factory=list)  # the user's queue, next first
+    from_queue: str | None = None  # the queued song playing now, if one is
     progress_ms: int = 0
     calls: list[PlayerCall] = field(default_factory=list)
     # Called after each GET /me/player is answered, with how many have been answered so far:
@@ -110,6 +116,8 @@ class FakePlayer:
 
     @property
     def current(self) -> str | None:
+        if self.from_queue is not None:
+            return self.from_queue
         return self.order[self.position] if 0 <= self.position < len(self.order) else None
 
     def commands(self) -> list[PlayerCall]:
@@ -197,6 +205,12 @@ class FakePlayer:
                 return _error(400, "Invalid position_ms")
             self.progress_ms = int(position)
             return _done()
+        if method == "POST" and rest == "/queue":
+            uri = call.query.get("uri", [""])[0]
+            if not uri.startswith(("spotify:track:", "spotify:episode:")):
+                return _error(400, "Invalid uri")
+            self.queue.append(uri)
+            return _done()
         if method == "POST" and rest in ("/next", "/previous"):
             self._skip(1 if rest == "/next" else -1)
             return _done()
@@ -225,7 +239,7 @@ class FakePlayer:
         start = offset.get("position", 0) if isinstance(offset, dict) else 0
         if self.shuffle:  # Spotify's own shuffle: anything but the order asked for
             tracks = list(reversed(tracks))
-        self.order, self.position = tracks, start
+        self.order, self.position, self.from_queue = tracks, start, None
         position_ms = body.get("position_ms", 0)
         if uris is not None and self.uris_ignore_position:
             position_ms = 0
@@ -234,6 +248,15 @@ class FakePlayer:
         return _done()
 
     def _skip(self, step: int) -> None:
+        if step > 0 and self.queue:  # the user's queue comes first; the context waits
+            self.from_queue = self.queue.pop(0)
+            self.progress_ms = 0
+            return
+        if self.from_queue is not None:
+            self.from_queue = None
+            if step < 0:  # back to the context song from before the queue
+                self.progress_ms = 0
+                return
         self.position = max(0, self.position + step)
         self.progress_ms = 0
         if self.current is None:  # past the end with repeat off: playback stops
@@ -268,7 +291,7 @@ class FakePlayer:
 
     def _queue(self) -> Reply:
         current = self.current if self.active is not None else None
-        upcoming = self.order[self.position + 1 : self.position + 1 + QUEUE_LENGTH]
+        upcoming = [*self.queue, *self.order[self.position + 1 :]][:QUEUE_LENGTH]
         return _ok(
             200,
             {

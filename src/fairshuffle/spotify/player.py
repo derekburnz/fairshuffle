@@ -5,12 +5,12 @@ FairShuffle plays no audio itself. Like a network controller that pushes config 
 rather than forwarding packets, it sends commands to the Spotify app the user already has open,
 which keeps playing (and keeps following Next and Previous) after FairShuffle is closed.
 
-Endpoints (Spotify docs, re-checked 2026-10-25, see the spotify-api-notes skill, Player
-section): GET /me/player and GET /me/player/devices need user-read-playback-state; PUT
-/me/player/shuffle, PUT /me/player/play, PUT /me/player/pause, POST /me/player/next and POST
-/me/player/previous need user-modify-playback-state and a Premium account. GET /me/player/queue
-(re-checked 2026-12-20, with the December 2026 changelog) needs only user-read-playback-state and
-documents no limit on how many songs it lists. Every command page
+Endpoints (Spotify docs, re-checked 2026-10-25 and 2026-12-20, see the spotify-api-notes skill,
+Player section): GET /me/player and GET /me/player/devices need user-read-playback-state; PUT
+/me/player/shuffle, PUT /me/player/play, PUT /me/player/pause, POST /me/player/next, POST
+/me/player/previous and POST /me/player/queue need user-modify-playback-state and a Premium
+account. GET /me/player/queue (re-checked 2026-12-20, with the December 2026 changelog) needs only
+user-read-playback-state and documents no limit on how many songs it lists. Every command page
 says "The order of execution is not guaranteed when you use this API with other Player API
 endpoints", so callers read the state back after a sequence of commands (shuffle/session.py).
 
@@ -225,6 +225,25 @@ def play(
     _command(client, "PUT", "/me/player/play", params=_device_param(device_id), body=body)
 
 
+def add_to_queue(client: SpotifyClient, uri: str, device_id: str | None = None) -> None:
+    """Put one track or episode at the end of the user's queue (POST /me/player/queue).
+
+    Spotify takes one URI per request and has no endpoint to take a song out of the queue or
+    clear it again (Player reference, re-checked 2026-12-20), so callers queue only a few.
+    """
+    if not isinstance(uri, str) or not _PLAYABLE_URI.fullmatch(uri):
+        raise ValueError("Only a track or an episode can be queued.")
+    # A 429 is raised at once, not waited out and sent again: a song queued late can land after
+    # the user turned True Shuffle off, and Spotify can't take it out again.
+    _command(
+        client,
+        "POST",
+        "/me/player/queue",
+        params={"uri": uri, **_device_param(device_id)},
+        wait_on_429=False,
+    )
+
+
 def resume(client: SpotifyClient, device_id: str | None = None) -> None:
     """Carry on playing what is paused (PUT /me/player/play with no body)."""
     _command(client, "PUT", "/me/player/play", params=_device_param(device_id))
@@ -257,10 +276,19 @@ def _command(
     *,
     params: dict[str, Any] | None = None,
     body: dict[str, Any] | None = None,
+    wait_on_429: bool = True,
 ) -> None:
-    """Send one playback command and turn Spotify's refusals into player errors."""
+    """Send one playback command and turn Spotify's refusals into player errors. wait_on_429 is
+    passed to SpotifyClient.request()."""
     try:
-        client.request(method, path, params=params or None, body=body, want_reply=False)
+        client.request(
+            method,
+            path,
+            params=params or None,
+            body=body,
+            want_reply=False,
+            wait_on_429=wait_on_429,
+        )
     except AccessDenied as error:
         if error.reason == "PREMIUM_REQUIRED":
             raise _keeping_reason(PremiumRequired(PREMIUM), error) from None

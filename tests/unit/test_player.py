@@ -471,3 +471,36 @@ def test_a_negative_seek_never_leaves_the_app(fake: FakePlayer, client: SpotifyC
     with pytest.raises(ValueError, match="negative"):
         player.seek(client, -1)
     assert fake.commands() == []
+
+
+def test_add_to_queue_puts_one_song_next_in_line(fake: FakePlayer, client: SpotifyClient) -> None:
+    fake.order, fake.position, fake.is_playing = ["spotify:track:fakesong1"], 0, True
+
+    player.add_to_queue(client, "spotify:track:fakesong2", "fake-device-1")
+
+    assert fake.queue == ["spotify:track:fakesong2"]
+    call = fake.commands()[-1]
+    assert call.method == "POST" and call.path.endswith("/me/player/queue")
+    assert call.query == {"uri": ["spotify:track:fakesong2"], "device_id": ["fake-device-1"]}
+    fake.press_next()
+    assert fake.current == "spotify:track:fakesong2"
+
+
+@pytest.mark.parametrize("uri", ["spotify:local:A:B:C:180", "spotify:playlist:fakeplaylist1", ""])
+def test_only_a_track_or_episode_is_queued(
+    fake: FakePlayer, client: SpotifyClient, uri: str
+) -> None:
+    with pytest.raises(ValueError, match="track or an episode"):
+        player.add_to_queue(client, uri)
+    assert fake.commands() == []
+
+
+def test_a_429_on_a_queue_add_is_handed_back_at_once_not_sent_late(
+    spotify: responses.RequestsMock, client: SpotifyClient
+) -> None:
+    spotify.post(f"{API_BASE}/me/player/queue", status=429, headers={"Retry-After": "2"})
+
+    with pytest.raises(RateLimited):
+        player.add_to_queue(client, "spotify:track:fakesong2")
+
+    assert len(spotify.calls) == 1  # a song queued late could land after True Shuffle went off

@@ -56,6 +56,13 @@ _SECRET_FIELD = re.compile(
 _AUTHORIZATION = re.compile(r"""(?i)\b(?P<key>authorization["']?\s*[:=]\s*["']?)[^\r\n"',}]+""")
 # A Bearer token on its own, without the header name.
 _BEARER = re.compile(r"(?i)\b(?P<key>bearer\s+)[a-z0-9\-._~+/]+=*")
+# A Spotify URI, plain or percent-encoded as in a query string (POST /me/player/queue?uri=...):
+# the ID of a song or playlist is the user's data, so only its kind is kept.
+_SPOTIFY_URI = re.compile(r"(?i)\bspotify(?::|%3A)[a-z0-9:%._\[\]-]+")
+_URI_PARTS = re.compile(r"(?i)(:|%3A)")
+_URI_WORDS = frozenset(
+    {"spotify", "user", "playlist", "album", "artist", "show", "track", "episode", "collection"}
+)
 
 
 def _keep_key(match: re.Match[str]) -> str:
@@ -65,14 +72,26 @@ def _keep_key(match: re.Match[str]) -> str:
     return f"{match['key']}{quote or groups.get('open') or ''}{MASK}{quote}"
 
 
+def _mask_uri(match: re.Match[str]) -> str:
+    """Keep the words a Spotify URI is built from (spotify, user, playlist, track...) and mask
+    every other part: the IDs and user names."""
+    parts = _URI_PARTS.split(match.group(0))
+    return "".join(
+        part if index % 2 or part.lower() in _URI_WORDS or part == MASK or not part else MASK
+        for index, part in enumerate(parts)
+    )
+
+
 def redact(text: str, secrets: Iterable[str] = (), home: PurePath | None = None) -> str:
-    """Mask every secret in text: secret fields, Authorization values and the given exact values.
+    """Mask every secret in text: secret fields, Authorization values, the IDs in Spotify URIs
+    and the given exact values.
 
     If home is given, that folder's path is written as %USERPROFILE%, in any letter case and with
     either kind of slash.
     """
     for pattern in (_AUTHORIZATION, _BEARER, _SECRET_FIELD):
         text = pattern.sub(_keep_key, text)
+    text = _SPOTIFY_URI.sub(_mask_uri, text)
     for value in secrets:
         if value:
             text = text.replace(value, MASK)

@@ -98,6 +98,25 @@ def test_redact_leaves_similar_names_alone() -> None:
     assert redact(text) == text
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("spotify:track:fakesong1", f"spotify:track:{MASK}"),
+        (
+            "POST /me/player/queue?uri=spotify%3Atrack%3Afakesong1&x=1",
+            f"uri=spotify%3Atrack%3A{MASK}&x=1",
+        ),
+        ("spotify:user:fakeuser:playlist:fakelist", f"spotify:user:{MASK}:playlist:{MASK}"),
+    ],
+)
+def test_redact_keeps_only_the_kind_of_a_spotify_uri(text: str, expected: str) -> None:
+    masked = redact(text)
+
+    assert expected in masked
+    assert not any(fake in masked for fake in ("fakesong1", "fakelist", "fakeuser"))
+    assert redact(masked) == masked
+
+
 def test_redacting_twice_changes_nothing_more() -> None:
     once = redact(f"code={FAKE_CODE} access_token='{FAKE_ACCESS}' Authorization: Bearer x")
 
