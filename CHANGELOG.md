@@ -4,6 +4,14 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+
+- A button at the top of the picker, beside **Now playing**, switches FairShuffle between light and dark mode: a sun in dark mode, a moon in light mode. **Theme** in Settings has the same choice plus **Same as Windows**, which stays the default. FairShuffle remembers it, and the tray icon keeps matching the taskbar (V1-18).
+
+### Fixed
+
+- When Windows went from light to dark or back while the picker was open, the True Shuffle card and the songs up next kept the old colours and could become unreadable (V1-18).
+
 ### Changed
 
 - FairShuffle looks for a newer version every time you open it, not only once a day, and while one is out a banner at the top of the picker says so. Before, an update published after that day's check stayed unseen until the next one, and then showed only as a brief notification. The Settings box is now called **Check for updates automatically** (V1-15).

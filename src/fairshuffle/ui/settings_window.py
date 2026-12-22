@@ -1,7 +1,8 @@
 """The Settings window, opened from the tray menu (#45).
 
-Two choices, each a tick box with a line under it saying what it does:
+Each choice has a line under it saying what it does:
 
+- Theme (V1-18): the same as Windows (the default), light or dark.
 - Start FairShuffle when I sign in to Windows (#173). Off by default. Only the built
   FairShuffle.exe can start with Windows, so from source the box is greyed out and says why.
 - Keep date added when shuffling (slower): the picker's own box (P4-4), kept in step with it.
@@ -21,6 +22,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -28,9 +30,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fairshuffle.storage.settings import Theme
 from fairshuffle.storage.startup import StartWithWindows
 from fairshuffle.ui.a11y import announce
 from fairshuffle.ui.shuffle import ShuffleController
+from fairshuffle.ui.theme import ThemeController
 from fairshuffle.ui.updates import AUTO_NOTE, UpdateController
 
 TITLE = "FairShuffle Settings"
@@ -40,6 +44,8 @@ START_NOT_AVAILABLE = "Only the installed FairShuffle.exe can start with Windows
 START_FAILED = "Windows didn't allow the change. Try again, or use Settings > Apps > Startup."
 AUTO_UPDATES = "Check for &updates automatically"
 KEEP_DATE_ADDED = "&Keep date added when shuffling (slower)"
+THEME_NAMES = {Theme.SYSTEM: "Same as Windows", Theme.LIGHT: "Light", Theme.DARK: "Dark"}
+THEME_NOTE = "How FairShuffle's windows look. The tray icon always matches the taskbar."
 CHANGE_APP_NOTE = "Use the Client ID of another Spotify developer app. You then sign in again."
 KEEP_NOTE = (
     "Moves the songs one at a time, so each keeps its date added and local files stay. "
@@ -59,7 +65,7 @@ def _note(text: str) -> QLabel:
 
 
 class SettingsWindow(QWidget):
-    """A small window of tick boxes that take effect when ticked."""
+    """A small window of choices that take effect at once."""
 
     def __init__(
         self,
@@ -67,6 +73,7 @@ class SettingsWindow(QWidget):
         startup: StartWithWindows,
         change_app: Callable[[], None] | None = None,
         updates: UpdateController | None = None,
+        theme: ThemeController | None = None,
     ) -> None:
         super().__init__(None, Qt.WindowType.Dialog)
         self._shuffles = shuffles
@@ -96,6 +103,29 @@ class SettingsWindow(QWidget):
         self.updates_box.setVisible(updates is not None)
         updates_note.setVisible(updates is not None)
 
+        self.theme_list = QComboBox()
+        for choice, name in THEME_NAMES.items():
+            self.theme_list.addItem(name, choice.value)
+        theme_label = QLabel("&Theme")
+        theme_label.setBuddy(self.theme_list)
+        self.theme_list.setAccessibleName("Theme")
+        self.theme_list.setAccessibleDescription(THEME_NOTE)
+        theme_note = _note(THEME_NOTE)
+        theme_note.setContentsMargins(0, 0, 0, 0)  # there is no tick to line up with
+        theme_row = QHBoxLayout()
+        theme_row.addWidget(theme_label)
+        theme_row.addWidget(self.theme_list)
+        theme_row.addStretch()
+        if theme is not None:
+            self._show_theme(theme.theme)
+            # activated is only the user's own pick, so showing a change never makes another.
+            self.theme_list.activated.connect(
+                lambda _index: theme.choose(Theme(self.theme_list.currentData()))
+            )
+            theme.changed.connect(self._show_theme)
+        for widget in (theme_label, self.theme_list, theme_note):
+            widget.setVisible(theme is not None)
+
         # Opens the setup window to point FairShuffle at another Spotify app (#50).
         self.change_app_button = QPushButton("Change Spotify &app")
         self.change_app_button.setAccessibleDescription(CHANGE_APP_NOTE)
@@ -115,6 +145,10 @@ class SettingsWindow(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(6)
+        layout.addLayout(theme_row)
+        layout.addWidget(theme_note)
+        if theme is not None:
+            layout.addSpacing(10)
         layout.addWidget(self.start_box)
         layout.addWidget(self.start_note)
         layout.addSpacing(10)
@@ -135,8 +169,11 @@ class SettingsWindow(QWidget):
         self.show()
         self.raise_()
         self.activateWindow()
-        first = self.start_box if self.start_box.isEnabled() else self.keep_box
-        first.setFocus()
+        controls = (self.theme_list, self.start_box, self.keep_box)
+        next(box for box in controls if box.isVisible() and box.isEnabled()).setFocus()
+
+    def _show_theme(self, theme: Theme) -> None:
+        self.theme_list.setCurrentIndex(self.theme_list.findData(theme.value))
 
     def _show_start_state(self, note: str | None = None) -> None:
         available = self._startup.available

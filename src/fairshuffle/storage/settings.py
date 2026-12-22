@@ -5,7 +5,7 @@ v1.0 (D17 A, #50), the Client ID of the user's own Spotify app, entered once in 
 A Client ID is a public app name, not a secret (sign-in uses PKCE), but it is tied to the user's
 Spotify account, so it is masked in logs like the .env value and never shows in a repr.
 Since V1-4 it also holds whether FairShuffle checks GitHub for updates by itself (on by default)
-and when it last did.
+and when it last did, and since V1-18 whether the windows are light, dark or the same as Windows.
 
 A missing or damaged file gives the defaults, and a file that can't be saved only means the
 choice is forgotten at the next start, so neither ever stops the app. changed() reads the file
@@ -20,6 +20,7 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,14 @@ CLIENT_ID = re.compile(r"[0-9A-Za-z]{16,64}")
 log = logging.getLogger(__name__)
 
 
+class Theme(StrEnum):
+    """How the windows are drawn (V1-18). The values are what settings.json holds."""
+
+    SYSTEM = "system"  # the same as Windows
+    LIGHT = "light"
+    DARK = "dark"
+
+
 @dataclass(frozen=True)
 class Settings:
     keep_date_added: bool = False  # fast mode is the default (D12)
@@ -41,6 +50,7 @@ class Settings:
     check_for_updates: bool = True  # ask GitHub once a day for a newer FairShuffle (V1-4)
     last_update_check: int | None = None  # when it last did, in seconds since 1970 (UTC)
     show_now_playing: bool = True  # the now playing panel beside the picker's list (V1-10)
+    theme: Theme = Theme.SYSTEM  # light, dark or the same as Windows (V1-18)
 
 
 def valid_client_id(text: str) -> bool:
@@ -71,6 +81,7 @@ def load() -> Settings:
         mask_secret(client_id)  # masked wherever it is read, before any log line could hold it
     check = data.get("check_for_updates", True)
     now_playing = data.get("show_now_playing", True)
+    theme = data.get("theme")
     last = data.get("last_update_check")
     if not isinstance(last, int) or isinstance(last, bool) or not 0 <= last < 2**40:
         last = None
@@ -80,6 +91,7 @@ def load() -> Settings:
         check_for_updates=check if isinstance(check, bool) else True,
         last_update_check=last,
         show_now_playing=now_playing if isinstance(now_playing, bool) else True,
+        theme=Theme(theme) if isinstance(theme, str) and theme in Theme else Theme.SYSTEM,
     )
 
 
@@ -92,6 +104,7 @@ def save(settings: Settings) -> bool:
             "keep_date_added": settings.keep_date_added,
             "check_for_updates": settings.check_for_updates,
             "show_now_playing": settings.show_now_playing,
+            "theme": settings.theme.value,
         }
         if settings.last_update_check is not None:
             data["last_update_check"] = settings.last_update_check

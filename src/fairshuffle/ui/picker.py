@@ -83,6 +83,7 @@ from fairshuffle.ui.playlists import PlaylistController, PlaylistsState, Playlis
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController
 from fairshuffle.ui.spotify_logo import logo_pixmap
 from fairshuffle.ui.switch import ToggleSwitch
+from fairshuffle.ui.theme import ThemeController, refresh_style_sheets, showing_dark, theme_icon
 from fairshuffle.ui.true_shuffle import ToggleState, ToggleStatus, TrueShuffleController
 from fairshuffle.ui.updates import UpdateBanner, UpdateController
 
@@ -137,6 +138,10 @@ UPDATES_TIP = "See whether a newer FairShuffle is out, and install it from here.
 GET_UPDATE = "&Get update"  # what the same button says while a newer one is out (V1-16)
 GET_UPDATE_TIP = "A newer FairShuffle is out. See what's new and install it."
 NOW_PLAYING_TIP = "Show or hide what Spotify is playing, with pause, skip and the songs up next."
+TO_LIGHT = "Switch to light mode"
+TO_DARK = "Switch to dark mode"
+THEME_TIP = "Settings can also match Windows."
+THEME_ICON = QSize(16, 16)
 PANEL_GAP = 1  # the line between the list and the now playing panel
 
 
@@ -376,8 +381,8 @@ class TrueShuffleCard(QFrame):
         self.detail.setText(detail)
         self.switch.setAccessibleDescription(detail)
         # On is drawn in the accent colour, like the switch; Off in the plain text colour.
-        role = QPalette.ColorRole.Accent if state is ToggleState.ON else QPalette.ColorRole.Text
-        self.state_word.setStyleSheet(f"color: {self.palette().color(role).name()};")
+        role = "accent" if state is ToggleState.ON else "text"
+        self.state_word.setStyleSheet(f"color: palette({role});")
 
 
 class PlaylistPicker(QWidget):
@@ -396,6 +401,7 @@ class PlaylistPicker(QWidget):
         now_playing_panel: NowPlayingPanel | None = None,
         check_for_updates: Callable[[], None] | None = None,
         updates: UpdateController | None = None,
+        theme: ThemeController | None = None,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self._account = account
@@ -526,6 +532,15 @@ class PlaylistPicker(QWidget):
             self.now_playing_button.setToolTip(NOW_PLAYING_TIP)
             self.now_playing_button.setAccessibleName("Show now playing")
             heading_row.addWidget(self.now_playing_button)
+        # A sun in dark mode, a moon in light mode: a click switches to the other (V1-18).
+        self._theme = theme  # kept: a signal connection alone doesn't keep it alive
+        self.theme_button: QToolButton | None = None
+        if theme is not None:
+            self.theme_button = QToolButton()
+            self.theme_button.setIconSize(THEME_ICON)
+            self.theme_button.clicked.connect(theme.flip)
+            self._show_theme_button()
+            heading_row.addWidget(self.theme_button)
 
         layout = self.column = QVBoxLayout()  # everything but the now playing panel
         layout.setContentsMargins(16, 12, 16, 16)
@@ -738,12 +753,26 @@ class PlaylistPicker(QWidget):
         )
 
     def changeEvent(self, event: QEvent) -> None:
-        """Redraw the logo and Shuffle's fill when Windows switches between light and dark."""
+        """Redraw what isn't recoloured by itself when the window goes light or dark."""
         super().changeEvent(event)
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
             self._draw_logo()
             self._style_shuffle_button()
             self._show_updates_button()
+            self._show_theme_button()
+            refresh_style_sheets(self)
+
+    def _show_theme_button(self) -> None:
+        button = self.theme_button
+        if button is None:
+            return
+        dark = showing_dark()
+        colour = self.palette().color(QPalette.ColorRole.ButtonText)
+        button.setIcon(theme_icon(dark, colour, THEME_ICON, self.devicePixelRatioF()))
+        action = TO_LIGHT if dark else TO_DARK
+        button.setToolTip(f"{action}. {THEME_TIP}")
+        button.setAccessibleName(action)
+        button.setAccessibleDescription(THEME_TIP)
 
     def open_in_spotify(self) -> None:
         """Open the selected playlist in Spotify, shuffled or not (V1-8)."""
