@@ -37,11 +37,11 @@ dev = [
     "pytest-socket>=0.8",  # fails any test that connects anywhere but this PC (P2-2)
 ]
 docs = [
-    "pillow>=13.0",  # writes the README demo GIF in scripts/make_screenshots.py (#48)
+    "pillow>=13.0",  # writes the README's demo video in scripts/make_demo.py (#48)
 ]
 
 [tool.uv]
-# Pillow (docs) comes along with dev so pyright and CI can check scripts/make_screenshots.py.
+# Pillow (docs) comes along with dev so pyright and CI can check the scripts that draw the docs' pictures.
 default-groups = ["dev", "docs"]
 
 [build-system]

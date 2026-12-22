@@ -1,4 +1,4 @@
-"""Draws the README's screenshots and demo GIF from the real windows, with made-up data (#48).
+"""Draws the docs' screenshots from the real windows, with made-up data (#48).
 
     uv run --group docs python scripts/make_screenshots.py
 
@@ -8,7 +8,7 @@ data or real cover art can reach the pictures. Only FairShuffle's own
 widgets are drawn (never the desktop), into docs/screenshots/. On Windows the windows use Qt's
 windows11 style, as the app does; elsewhere Qt's portable Fusion style.
 
-Pillow (the docs dependency group) writes the GIF; Qt can't.
+make_demo.py draws the README's demo video with the same stand-ins.
 """
 
 from __future__ import annotations
@@ -34,6 +34,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from fairshuffle.app import create_application  # noqa: E402
 from fairshuffle.shuffle.runner import Mode, Outcome, Result  # noqa: E402
 from fairshuffle.spotify.models import Playlist  # noqa: E402
+from fairshuffle.storage import settings  # noqa: E402
+from fairshuffle.storage.settings import Settings, Theme  # noqa: E402
 from fairshuffle.storage.startup import StartWithWindows  # noqa: E402
 from fairshuffle.ui import playlists as playlists_module  # noqa: E402
 from fairshuffle.ui.account import AccountState, AccountStatus  # noqa: E402
@@ -45,6 +47,7 @@ from fairshuffle.ui.settings_window import SettingsWindow  # noqa: E402
 from fairshuffle.ui.setup_window import SetupWindow  # noqa: E402
 from fairshuffle.ui.shuffle import Action, Finished, Progress, ShuffleController  # noqa: E402
 from fairshuffle.ui.theme import ThemeController  # noqa: E402
+from fairshuffle.ui.theme import apply as apply_theme  # noqa: E402
 from fairshuffle.ui.tray import TrayIcon  # noqa: E402
 from fairshuffle.ui.true_shuffle import TrueShuffleController  # noqa: E402
 from fairshuffle.ui.updates import (  # noqa: E402
@@ -180,22 +183,17 @@ def to_pillow(image: QImage) -> Image.Image:
     return picture.convert("RGB")
 
 
-def save_gif(frames: list[tuple[QImage, int]], name: str) -> None:
-    """frames are (image, milliseconds shown). Loops forever, like a README demo should."""
-    pictures = [to_pillow(image) for image, _ in frames]
-    pictures[0].save(
-        OUT / name,
-        save_all=True,
-        append_images=pictures[1:],
-        duration=[ms for _, ms in frames],
-        loop=0,
-        optimize=True,
-    )
-    print(f"wrote {(OUT / name).relative_to(ROOT)}")
+def ignore_saved_settings(theme: Theme) -> None:
+    """Draw in theme with every setting at its default, whoever runs this: the settings.json on
+    this PC is neither read nor written. Call it once the application exists."""
+    settings.load = lambda *_args, **_kwargs: Settings()  # type: ignore[assignment]
+    settings.save = lambda *_args, **_kwargs: None  # type: ignore[assignment]
+    apply_theme(theme)
 
 
 def main() -> int:
     app = create_application()
+    ignore_saved_settings(Theme.LIGHT)
     if sys.platform == "win32":
         app.setStyle("windows11")
     OUT.mkdir(parents=True, exist_ok=True)
@@ -225,23 +223,12 @@ def main() -> int:
     picker.list.setCurrentIndex(picker.filtered.index(0, 0))
     road_trip = shown[0]
 
-    frames: list[tuple[QImage, int]] = []
-    still = shot(picker)
-    save(still, "picker-window.png")
-    frames.append((still, 1800))
+    save(shot(picker), "picker-window.png")
 
-    started = time.monotonic()
-    shuffles._running = Progress(Action.SHUFFLE, road_trip)  # noqa: SLF001  # drawing only
-    picker.show_running(shuffles.running)
-    frames.append((shot(picker), 700))
-    for done in (6, 18, 31, 44, 57):
-        progress = Progress(Action.SHUFFLE, road_trip, done, 59, started - done * 0.34)
-        shuffles._running = progress  # noqa: SLF001
-        picker.show_running(progress)
-        image = shot(picker)
-        frames.append((image, 450))
-        if done == 31:
-            save(image, "picker-progress.png")
+    progress = Progress(Action.SHUFFLE, road_trip, 31, 59, time.monotonic() - 31 * 0.34)
+    shuffles._running = progress  # noqa: SLF001  # drawing only
+    picker.show_running(progress)
+    save(shot(picker), "picker-progress.png")
 
     shuffles._running = None  # noqa: SLF001
     picker.show_running(None)
@@ -249,10 +236,7 @@ def main() -> int:
         Action.SHUFFLE, road_trip, Mode.KEEP_ORDER, Outcome(Result.DONE, changed=True)
     )
     picker.show_finished(finished)
-    done_image = shot(picker)
-    save(done_image, "picker-shuffled.png")
-    frames.append((done_image, 3200))
-    save_gif(frames, "demo.gif")
+    save(shot(picker), "picker-shuffled.png")
     picker.hide()
 
     setup = SetupWindow(open_url=lambda _url: True, redirect_uri="http://127.0.0.1:8888/callback")
@@ -276,16 +260,16 @@ def main() -> int:
     save(shot(update_window), "update-window.png")
     update_window.hide()
 
-    settings = SettingsWindow(
+    settings_window = SettingsWindow(
         shuffles,
         StartWithWindows(EXE, StandInRegistry()),
         lambda: None,
         updates=updates,
         theme=theme,
     )
-    settings.open()
-    save(shot(settings), "settings-window.png")
-    settings.hide()
+    settings_window.open()
+    save(shot(settings_window), "settings-window.png")
+    settings_window.hide()
 
     tray = TrayIcon(
         quit_app=app.quit,

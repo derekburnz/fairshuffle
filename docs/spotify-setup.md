@@ -8,7 +8,7 @@ There is no client secret in this project. FairShuffle signs in with Authorizati
 
 - **Spotify Premium on the account that will own the app.** Since February 2026 Spotify only lets Premium accounts run apps in development mode, which is the mode every new app starts in. If the owner's Premium lapses later, the app stops working until it is renewed.
 - **A verified email address on that Spotify account.** The dashboard won't create apps until the email is verified.
-- **FairShuffle on your PC**: either the repo cloned with `uv sync` done, as in the [README](../README.md#developer-setup), or the FairShuffle folder unzipped from a release.
+- **FairShuffle on your PC**: either installed with the [download in the README](../README.md#download), or the repo cloned with `uv sync` done as in [Developing FairShuffle](development.md).
 - **A web browser** signed in to that Spotify account.
 
 ## 1. Create the app

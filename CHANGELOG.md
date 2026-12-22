@@ -4,6 +4,15 @@ Every release of FairShuffle, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+
+- Every release now also carries the installer as `FairShuffle-Setup.exe`, a name without the version, so the README's download button always gets the newest one in a single click (#241).
+
+### Changed
+
+- The README is much shorter: a download button, connecting to Spotify and the two ways to shuffle. The full instructions moved to [How to use FairShuffle](docs/how-to-use.md) and the developer part to [Developing FairShuffle](docs/development.md) (#241).
+- The demo video now shows True Shuffle first, with Shuffle a playlist at the end (#241).
+
 ## [1.3.0] - 2026-12-22
 
 A Play button on every playlist, light and dark mode, and an update that announces itself when you open FairShuffle.
